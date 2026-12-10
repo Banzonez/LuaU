@@ -6,10 +6,16 @@ local GunModule = script.Parent.GunService
 local GunHandler = script.Parent.GunHandler
 local Gun = ServerStorage.Gun
 
+-- EVENTO USADO PARA ENVIAR SINAL DE TIRO
 local FireEvent = Instance.new("RemoteEvent")
 FireEvent.Name = "FireEvent"
 FireEvent.Parent = ReplicatedStorage
 
+local RechargeEvent = Instance.new("RemoteEvent")
+RechargeEvent.Name = "RechargeEvent"
+RechargeEvent.Parent = ReplicatedStorage
+
+-- DÁ A ARMA E ATIVA SCRIPTS
 local function giveTool(char, tool, script)
 	local newTool = tool:Clone()
 	local newScript = script:Clone()

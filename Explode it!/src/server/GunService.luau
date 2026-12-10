@@ -5,7 +5,9 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local FireEvent = ReplicatedStorage:WaitForChild("FireEvent")
+local RechargeEvent = ReplicatedStorage:WaitForChild("RechargeEvent")
 
+-- PARÂMETROS
 local params = {}
 
 local debounce = {}
@@ -15,12 +17,21 @@ local GUN_NAMES = {
 	Gun = "Gun",
 }
 
+local AMMOS_TYPES = {
+	"Munition",
+	"Bomb",
+}
+
 local DEFAULT_AMMOS = {
-	Gun = 8,
+	Gun = {
+		[AMMOS_TYPES[1]] = 8,
+		[AMMOS_TYPES[2]] = 1,
+	},
 }
 
 local SHOT_DISTANCE = 1000
 
+-- PARÂMETROS DE RAYCAST
 local function newParams()
 	local raycastParams = RaycastParams.new()
 	raycastParams.IgnoreWater = true
@@ -29,6 +40,7 @@ local function newParams()
 	return raycastParams
 end
 
+-- CRIA UM RAIO QUE MOSTRA O TIRO
 local function debug(origin, finalPoint)
 	local delta = finalPoint - origin
 	if delta.Magnitude < 0.001 then
@@ -48,22 +60,39 @@ local function debug(origin, finalPoint)
 	Debris:AddItem(debugPart, 0.3)
 end
 
-local function setAmmo(gun)
+-- GERENCIA A MUNIÇÃO
+local function setMunition(gun, rechargeGun: boolean?, munitionNumber: number?)
+	local munitionType = gun:GetAttribute("MunitionType") or AMMOS_TYPES[1]
+	munitionType = munitionNumber and AMMOS_TYPES[munitionNumber] or munitionType
+
+	gun:SetAttribute("MunitionType", munitionType)
+
+	local DEFAULT_AMMO = DEFAULT_AMMOS[gun.Name][munitionType]
+	gun:SetAttribute("MaxMunition", DEFAULT_AMMO)
+
 	local ammos = gun:GetAttribute("Munition")
-	local DEFAULT_AMMO = DEFAULT_AMMOS[gun.Name]
+	local newAmmo = (rechargeGun and DEFAULT_AMMO)
+		or (not ammos and DEFAULT_AMMO - 1)
+		or (ammos <= 0 and DEFAULT_AMMO)
+		or ammos - 1
+	gun:SetAttribute("Munition", newAmmo)
 
-	if not ammos then
-		gun:SetAttribute("Munition", DEFAULT_AMMO - 1)
-	elseif ammos <= 0 then
-		gun:SetAttribute("Munition", DEFAULT_AMMO)
-		return false -- Recarregou, não atira
-	else
-		gun:SetAttribute("Munition", ammos - 1)
-	end
-
-	return true
+	return newAmmo ~= DEFAULT_AMMO, munitionType
 end
 
+-- Explode os blocos e os joga para longe
+local function explodeBlocks(rayResult: RaycastResult) end
+
+-- Da dano no inimigo
+local function applyDamage(rayResult: RaycastResult)
+	local character = rayResult.Instance:FindFirstAncestorWhichIsA("Model")
+	local hum = character and character:FindFirstChildWhichIsA("Humanoid")
+	if hum then
+		hum:TakeDamage(15)
+	end
+end
+
+-- CALCULA DEBOUNCE, ACERTO, E CHAMA AS OUTRAS FUNÇÕES
 FireEvent.OnServerEvent:Connect(function(player, MouseRay)
 	if debounce[player] and (DateTime.now().UnixTimestampMillis - debounce[player]) < dbTime then
 		return
@@ -87,7 +116,7 @@ FireEvent.OnServerEvent:Connect(function(player, MouseRay)
 		return
 	end
 
-	local canShoot = setAmmo(gun)
+	local canShoot, munitionType = setMunition(gun)
 	if not canShoot then
 		return
 	end
@@ -106,13 +135,22 @@ FireEvent.OnServerEvent:Connect(function(player, MouseRay)
 		return
 	end
 
-	local character = rayResult.Instance:FindFirstAncestorWhichIsA("Model")
-	local hum = character and character:FindFirstChildWhichIsA("Humanoid")
-	if hum then
-		hum:TakeDamage(15)
+	if munitionType == AMMOS_TYPES[1] then
+		applyDamage(rayResult)
+	elseif munitionType == AMMOS_TYPES[2] then
+		explodeBlocks(rayResult)
 	end
 end)
 
+RechargeEvent.OnServerEvent:Connect(function(player: Player, munitionNumber)
+	local char = player.Character
+	local equippedGun = char and char:FindFirstChildWhichIsA("Tool")
+	if equippedGun then
+		setMunition(equippedGun, true, munitionNumber)
+	end
+end)
+
+-- LIMPA CACHE
 Players.PlayerRemoving:Connect(function(player: Player)
 	params[player] = nil
 end)
