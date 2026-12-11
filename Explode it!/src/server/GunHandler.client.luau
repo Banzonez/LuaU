@@ -50,13 +50,14 @@ local function updateAmmoLabel(attribute)
 		return
 	end
 
-	FOVEffect(player)
 	local maxMunition = DEFAULT_AMMOS[gun.Name][munitionType]
 	local munition = gun:GetAttribute(munitionName) or maxMunition
 	AmmoLabel.Text = string.format("%d/%d", munition, maxMunition)
+	FOVEffect(player)
 end
 
 -- MOSTRA MUNIÇÃO
+local isGunOnCharacter = gun.Parent == player.Character
 if AmmoLabel then
 	gun.AttributeChanged:Connect(updateAmmoLabel)
 	gun.Unequipped:Connect(function()
@@ -66,13 +67,16 @@ if AmmoLabel then
 		AmmoLabel.Visible = true
 	end)
 	updateAmmoLabel()
-	AmmoLabel.Visible = gun.Parent == player.Character
+	AmmoLabel.Visible = isGunOnCharacter
 end
 
--- CONFIGURA A ARMA E SUAS MUNIÇÕES
-gun.Equipped:Once(function()
+if isGunOnCharacter then
 	RechargeEvent:FireServer()
-end)
+else
+	gun.Equipped:Once(function()
+		RechargeEvent:FireServer()
+	end)
+end
 
 -- RECARREGA A ARMA, OU TROCA DE MUNIÇÃO
 UserInputService.InputBegan:Connect(function(InputObject: InputObject, gameProcessed: boolean)
