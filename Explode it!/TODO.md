@@ -10,7 +10,7 @@
 - [X]  Parâmetros configuráveis.
 - [ ]  Diferenciação entre objetos destrutíveis e protegidos.
 - [X]  Validação das ações pelo servidor.
-- [ ]  Compatibilidade multiplayer.
+- [X]  Compatibilidade multiplayer.
 - [X]  Limpeza de instâncias temporárias.
 - [X]  Código organizado e reutilizável.
 
@@ -19,10 +19,10 @@
 - [X]  Verificar o comportamento em diferentes superfícies virtuais.
 - [X]  Verificar os limites da área de efeito.
 - [X]  Confirmar que objetos protegidos permanecem intactos.
-- [ ]  Testar ações simultâneas em multiplayer.
+- [X]  Testar ações simultâneas em multiplayer.
 - [ ]  Verificar erros e possíveis vazamentos de memória.
 
 Ideias:
-Construtor de peças
-Munições diferentes
-Efeitos
+Munição que explode objetos e os direciona para longe.
+Construtor de peças, para facilitar e melhorar o sistema de explosão
+Efeitos de arma, visuais e talvez de interface.

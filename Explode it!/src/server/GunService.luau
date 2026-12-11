@@ -11,23 +11,15 @@ local RechargeEvent = ReplicatedStorage:WaitForChild("RechargeEvent")
 local params = {}
 
 local debounce = {}
-local dbTime = 0.35
+local dbTime = 0.35 * 1000 -- O debounce é feito em milisegundos, por isso o * 1000
 
 local GUN_NAMES = {
 	Gun = "Gun",
 }
 
-local AMMOS_TYPES = {
-	"Munition",
-	"Bomb",
-}
-
-local DEFAULT_AMMOS = {
-	Gun = {
-		[AMMOS_TYPES[1]] = 8,
-		[AMMOS_TYPES[2]] = 1,
-	},
-}
+local Ammos = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("AMMOS"))
+local AMMOS_TYPES = Ammos[1]
+local DEFAULT_AMMOS = Ammos[2]
 
 local SHOT_DISTANCE = 1000
 
@@ -70,24 +62,27 @@ local function setMunition(gun, rechargeGun: boolean?, munitionNumber: number?)
 	local DEFAULT_AMMO = DEFAULT_AMMOS[gun.Name][munitionType]
 	gun:SetAttribute("MaxMunition", DEFAULT_AMMO)
 
-	local ammos = gun:GetAttribute("Munition")
-	local newAmmo = (rechargeGun and DEFAULT_AMMO)
-		or (not ammos and DEFAULT_AMMO - 1)
-		or (ammos <= 0 and DEFAULT_AMMO)
-		or ammos - 1
-	gun:SetAttribute("Munition", newAmmo)
+	local munitionName = "Munition" .. munitionType
+	local ammos = gun:GetAttribute(munitionName)
+	local newAmmo = (rechargeGun and DEFAULT_AMMO) -- Recarrega
+		or (munitionNumber and (ammos or DEFAULT_AMMO)) -- Troca a munição sem tirar ou recarregar nada
+		or (not ammos and DEFAULT_AMMO - 1) -- Configuração inicial
+		or (ammos <= 0 and DEFAULT_AMMO) -- Recarregamento por click normal para facilitar ao jogador.
+		or ammos - 1 -- Diminuição normal de munição
+	gun:SetAttribute(munitionName, newAmmo)
 
 	return newAmmo ~= DEFAULT_AMMO, munitionType
 end
 
 -- Explode os blocos e os joga para longe
+-- AINDA EM DESENVOLVIMENTO
 local function explodeBlocks(rayResult: RaycastResult) end
 
 -- Da dano no inimigo
 local function applyDamage(rayResult: RaycastResult)
 	local character = rayResult.Instance:FindFirstAncestorWhichIsA("Model")
 	local hum = character and character:FindFirstChildWhichIsA("Humanoid")
-	if hum then
+	if hum and hum.Health > 0 then
 		hum:TakeDamage(15)
 	end
 end
@@ -100,12 +95,18 @@ FireEvent.OnServerEvent:Connect(function(player, MouseRay)
 	debounce[player] = DateTime.now().UnixTimestampMillis
 
 	local char = player.Character
+	local Humanoid = char:FindFirstChildWhichIsA("Humanoid")
+	if Humanoid and Humanoid.Health <= 0 then
+		return
+	end
+
 	local raycastParams = params[player] or newParams()
 	params[player] = raycastParams
 	raycastParams.FilterDescendantsInstances = { char }
 
 	local gun
 
+	-- Verificação extra para ter certeza se a arma está na mão
 	for i, name in pairs(GUN_NAMES) do
 		if char:FindFirstChild(name) then
 			gun = char:FindFirstChild(name)
@@ -116,6 +117,7 @@ FireEvent.OnServerEvent:Connect(function(player, MouseRay)
 		return
 	end
 
+	-- Aqui o canShoot detecta se foi um recarregamento.
 	local canShoot, munitionType = setMunition(gun)
 	if not canShoot then
 		return
@@ -126,8 +128,8 @@ FireEvent.OnServerEvent:Connect(function(player, MouseRay)
 	local raycastResult = workspace:Raycast(mouseOrigin, mouseDirection * SHOT_DISTANCE, raycastParams)
 	local aimPoint = if raycastResult then raycastResult.Position else mouseOrigin + mouseDirection * SHOT_DISTANCE
 	local rayOrigin = gun.Handle.Muzzle.WorldPosition
-	local displacement = aimPoint - rayOrigin
-	local rayResult = workspace:Raycast(rayOrigin, displacement, raycastParams)
+	local delta = aimPoint - rayOrigin
+	local rayResult = workspace:Raycast(rayOrigin, delta, raycastParams)
 	local finalPoint = if rayResult then rayResult.Position else aimPoint
 	debug(rayOrigin, finalPoint)
 
@@ -142,11 +144,11 @@ FireEvent.OnServerEvent:Connect(function(player, MouseRay)
 	end
 end)
 
-RechargeEvent.OnServerEvent:Connect(function(player: Player, munitionNumber)
+RechargeEvent.OnServerEvent:Connect(function(player: Player, munitionNumber: number?)
 	local char = player.Character
 	local equippedGun = char and char:FindFirstChildWhichIsA("Tool")
 	if equippedGun then
-		setMunition(equippedGun, true, munitionNumber)
+		setMunition(equippedGun, not munitionNumber, munitionNumber)
 	end
 end)
 

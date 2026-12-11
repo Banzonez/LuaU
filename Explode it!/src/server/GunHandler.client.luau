@@ -1,5 +1,6 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
 local player = Players.LocalPlayer
@@ -18,27 +19,59 @@ local AmmoLabel = ScreenGui:WaitForChild("AmmoLabel")
 
 local inputs = {
 	[Enum.KeyCode.Z] = 1,
-	[Enum.KeyCode.X] = 2
+	[Enum.KeyCode.X] = 2,
 }
+
+local Ammos = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("AMMOS"))
+local AMMOS_TYPES = Ammos[1]
+local DEFAULT_AMMOS = Ammos[2]
+
+local FOV_VARIATION = 1
+local FOVInfo = TweenInfo.new(0.05, Enum.EasingStyle.Linear, Enum.EasingDirection.In, 0, true)
+
+-- FUNÇÃO QUE FAZ O FOV DO PLAYER PISCAR
+local function FOVEffect(player: Player)
+	local playerFOV = currentCamera.FieldOfView
+	local FOVTween = TweenService:Create(currentCamera, FOVInfo, {
+		FieldOfView = playerFOV - FOV_VARIATION,
+	})
+
+	task.spawn(function()
+		FOVTween:Play()
+	end)
+end
+
+-- Mostra a munição pro player
+-- Funciona usando apenas o tipo para verificar pois ele é configurado toda vez no server.
+local function updateAmmoLabel(attribute)
+	local munitionType = gun:GetAttribute("MunitionType") or AMMOS_TYPES[1]
+	local munitionName = "Munition" .. munitionType
+	if attribute and attribute ~= "MunitionType" and attribute ~= munitionName then
+		return
+	end
+
+	FOVEffect(player)
+	local maxMunition = DEFAULT_AMMOS[gun.Name][munitionType]
+	local munition = gun:GetAttribute(munitionName) or maxMunition
+	AmmoLabel.Text = string.format("%d/%d", munition, maxMunition)
+end
 
 -- MOSTRA MUNIÇÃO
 if AmmoLabel then
-	gun:GetAttributeChangedSignal("Munition"):Connect(function()
-		local munition = gun:GetAttribute("Munition")
-		local maxMunition = gun:GetAttribute("MaxMunition")
-		AmmoLabel.Text = string.format("%d/%d", munition, maxMunition)
-	end)
+	gun.AttributeChanged:Connect(updateAmmoLabel)
 	gun.Unequipped:Connect(function()
 		AmmoLabel.Visible = false
 	end)
 	gun.Equipped:Connect(function()
 		AmmoLabel.Visible = true
 	end)
+	updateAmmoLabel()
+	AmmoLabel.Visible = gun.Parent == player.Character
 end
 
 -- CONFIGURA A ARMA E SUAS MUNIÇÕES
 gun.Equipped:Once(function()
-	RechargeEvent:FireServer(gun)
+	RechargeEvent:FireServer()
 end)
 
 -- RECARREGA A ARMA, OU TROCA DE MUNIÇÃO
