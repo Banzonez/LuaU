@@ -2,6 +2,10 @@
 
 A server-authoritative battlegrounds combat system by BanZonez (GitHub). Credit is required.
 
+O Combat System é um projeto de combate para Roblox com combos, defesa, esquivas, habilidades e uma barra de ultimate. Também inclui um painel de treino para praticar contra bonecos com comportamentos diferentes.
+
+O cliente recebe os controles e apresenta o HUD; o servidor gerencia estados, acertos, dano e cooldowns. Os controles e as instruções de integração estão detalhados abaixo.
+
 ## Controls
 
 | Action | Input |
