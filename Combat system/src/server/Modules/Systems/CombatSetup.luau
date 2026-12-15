@@ -196,10 +196,9 @@ local function createStyle(player: Player?, styleName: string, settings: Types.S
 	}
 	local style = styleFactory.new(player, settings)
 	local overrides = style.Settings or settings
-	style.Settings = getSettings(overrides)
+	local resolved = getSettings(overrides)
 	local abilities: { [string]: Types.Ability } = style.Abilities or {}
-	style.Abilities = abilities
-	local resolved = style.Settings :: Types.StyleSettings
+
 	validNumber(resolved.ClicksToFinishCombo, 1, 20, "ClicksToFinishCombo")
 	assert(resolved.ClicksToFinishCombo % 1 == 0, "Combo length must be an integer")
 
@@ -261,7 +260,7 @@ local function createStyle(player: Player?, styleName: string, settings: Types.S
 		validNumber(cooldown, 0, 500, "UltSettings.AbilityCooldowns")
 	end
 
-	return style :: combatStyle
+	return { Player = style.Player, StyleName = style.StyleName, Settings = resolved, Abilities = abilities }
 end
 
 function setup.SetStyle(

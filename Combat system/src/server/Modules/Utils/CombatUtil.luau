@@ -1,6 +1,7 @@
 --!strict
 
 local ContentProvider = game:GetService("ContentProvider")
+local KeyframeSequenceProvider = game:GetService("KeyframeSequenceProvider")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -37,6 +38,8 @@ type activeAttack = {
 type movementData =
 	{ actionId: number, root: BasePart, velocity: LinearVelocity, attachment: Attachment, endsAt: number }
 type ownerData = { character: Model, player: Player?, automatic: boolean, endsAt: number }
+type hitTarget = { character: Model, humanoid: Humanoid, root: BasePart, distance: number }
+
 type animationCache = {
 	actionId: number,
 	animator: Animator,
@@ -122,6 +125,39 @@ local function stopMovement(character: Model)
 	end
 end
 
+local function prepareAnimation(slot: Animation)
+	if slot.AnimationId ~= "" or not RunService:IsStudio() then
+		return
+	end
+
+	local clip = slot:FindFirstChildOfClass("KeyframeSequence")
+
+	if clip then
+		local success, id = pcall(function()
+			return KeyframeSequenceProvider:RegisterKeyframeSequence(clip)
+		end)
+
+		if success then
+			slot.AnimationId = id
+		else
+			warn("Could not register " .. slot:GetFullName() .. ": " .. tostring(id))
+		end
+	end
+end
+
+local function findInStyle(parent: Instance?, name: string, rigType: Enum.HumanoidRigType?): Animation?
+	local overrides = parent and rigType and parent:FindFirstChild(rigType.Name)
+	local slot = (overrides and overrides:FindFirstChild(name)) or (parent and parent:FindFirstChild(name))
+
+	if not slot or not slot:IsA("Animation") then
+		return nil
+	end
+
+	prepareAnimation(slot)
+
+	return if slot.AnimationId ~= "" then slot else nil
+end
+
 function utils.getAnimation(styleName: string, animationName: string, rigType: Enum.HumanoidRigType?): Animation?
 	local folder = ReplicatedStorage:FindFirstChild("AnimationsIds")
 
@@ -131,35 +167,10 @@ function utils.getAnimation(styleName: string, animationName: string, rigType: E
 
 	local style = folder:FindFirstChild(styleName)
 	local basic = folder:FindFirstChild("MuayThai")
-	local function findClip(parent: Instance?, name: string): Animation?
-		local slot = parent and parent:FindFirstChild(name)
-		if not slot or not slot:IsA("Animation") then
-			return nil
-		end
-
-		if slot.AnimationId == "" and RunService:IsStudio() then
-			local clip = slot:FindFirstChildOfClass("KeyframeSequence")
-			if clip then
-				slot.AnimationId = game:GetService("KeyframeSequenceProvider"):RegisterKeyframeSequence(clip)
-			end
-		end
-
-		return if slot.AnimationId ~= "" then slot else nil
-	end
-
-	local function findInStyle(parent: Instance?, name: string): Animation?
-		local overrides = parent and rigType and parent:FindFirstChild(rigType.Name)
-		if overrides and overrides:FindFirstChild(name) then
-			return findClip(overrides, name)
-		end
-
-		return findClip(parent, name)
-	end
-
-	local animation = findInStyle(style, animationName) or findInStyle(basic, animationName)
+	local animation = findInStyle(style, animationName, rigType) or findInStyle(basic, animationName, rigType)
 	local fallback = animationFallbacks[animationName]
 
-	return animation or (if fallback then findInStyle(basic, fallback) else nil)
+	return animation or (if fallback then findInStyle(basic, fallback, rigType) else nil)
 end
 
 local function getTrack(character: Model, animation: Animation): AnimationTrack?
@@ -191,7 +202,7 @@ local function getTrack(character: Model, animation: Animation): AnimationTrack?
 			end
 		end
 
-		cached = { animator = animator, cache = {}, playing = nil, actionId = 0 }
+		cached = { animator = animator, cache = {}, playing = nil, actionId = 0 } :: animationCache
 		tracks[character] = cached
 	end
 
@@ -206,6 +217,8 @@ local function getTrack(character: Model, animation: Animation): AnimationTrack?
 	end)
 
 	if not success then
+		warn("Could not load " .. animation:GetFullName() .. ": " .. tostring(loaded))
+
 		return nil
 	end
 
@@ -461,7 +474,7 @@ local function queryAttack(character: Model, attack: activeAttack, pose: CFrame?
 	local hitboxCFrame = attackPose * settings.hitboxOffset
 	updateDebug(attack, hitboxCFrame)
 	local seen: { [Humanoid]: boolean } = {}
-	local targets: { { character: Model, humanoid: Humanoid, root: BasePart, distance: number } } = {}
+	local targets: { hitTarget } = {}
 
 	for _, part in ipairs(workspace:GetPartBoundsInBox(hitboxCFrame, settings.hitboxSize, attack.params)) do
 		local target, humanoid, targetRoot = targetData(part)
@@ -503,7 +516,7 @@ local function queryAttack(character: Model, attack: activeAttack, pose: CFrame?
 		table.insert(targets, { character = target, humanoid = humanoid, root = targetRoot, distance = distance })
 	end
 
-	table.sort(targets, function(first, second)
+	table.sort(targets, function(first: hitTarget, second: hitTarget)
 		return first.distance < second.distance
 	end)
 
@@ -641,14 +654,22 @@ function utils.preloadAnimations(folder: Instance)
 
 	for _, instance in ipairs(folder:GetDescendants()) do
 		if instance:IsA("Animation") then
-			table.insert(animations, instance)
+			prepareAnimation(instance)
+
+			if instance.AnimationId ~= "" then
+				table.insert(animations, instance)
+			end
 		end
 	end
 
 	if #animations > 0 then
-		pcall(function()
+		local success, message = pcall(function()
 			ContentProvider:PreloadAsync(animations)
 		end)
+
+		if not success then
+			warn("Could not preload combat animations: " .. tostring(message))
+		end
 	end
 end
 

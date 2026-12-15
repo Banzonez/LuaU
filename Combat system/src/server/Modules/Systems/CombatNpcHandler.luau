@@ -162,11 +162,13 @@ local function spawnNpc(player: Player, mode: string)
 			animator.Parent = humanoid
 		end
 
+		assert(animator)
 		local track = animator:LoadAnimation(idle)
 		track.Priority = Enum.AnimationPriority.Idle
 		track.Looped = true
 		track:Play()
 	end
+
 	model.Destroying:Connect(function()
 		npcs[model] = nil
 		StateHandler.removeCharacter(model)

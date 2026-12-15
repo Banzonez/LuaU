@@ -15,7 +15,7 @@ if not events then
 	events.Parent = ReplicatedStorage
 end
 
-assert(events:IsA("Folder"), "Events must be a Folder.")
+assert(events and events:IsA("Folder"), "Events must be a Folder.")
 local event = events:FindFirstChild("CombatEvent")
 
 if not event then
@@ -24,7 +24,7 @@ if not event then
 	event.Parent = events
 end
 
-assert(event:IsA("RemoteEvent"), "CombatEvent must be a RemoteEvent.")
+assert(event and event:IsA("RemoteEvent"), "CombatEvent must be a RemoteEvent.")
 local combatEvent: RemoteEvent = event
 
 local REQUEST_CAPACITY = 30

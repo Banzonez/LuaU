@@ -15,6 +15,10 @@ local event = events:WaitForChild("CombatEvent", 15)
 assert(event and event:IsA("RemoteEvent"), "CombatEvent must be a RemoteEvent.")
 local combatEvent: RemoteEvent = event
 
+local ATTACK_REPEAT_INTERVAL = 0.1
+local UPPERCUT_INPUT_WINDOW = 0.08
+local JUMP_LOCK_GRACE = 0.25
+
 local abilityKeys = {
 	[Enum.KeyCode.One] = "1",
 	[Enum.KeyCode.Two] = "2",
@@ -31,11 +35,11 @@ local characterRevision = 0
 local attackHeld = false
 local keyboardBlock = false
 local buttonBlock = false
-local nextRequest = 0
+local nextAttackRequestAt = 0
 local uppercutFrom = 0
 local uppercutUntil = 0
 local nextClickTime = 0
-local pendingClick = 0
+local pendingClickAt = 0
 local uppercutQueued = false
 local predictedLockUntil = 0
 local refreshJump: (() -> ())? = nil
@@ -78,13 +82,14 @@ local function canUppercut(now: number): boolean
 end
 
 local function attack()
-	if not player.Character or UserInputService:GetFocusedTextBox() or pendingClick > 0 then
+	if not player.Character or UserInputService:GetFocusedTextBox() or pendingClickAt > 0 then
 		return
 	end
 
 	local now = workspace:GetServerTimeNow()
+
 	if canUppercut(now) and now >= nextClickTime then
-		pendingClick = now + 0.08
+		pendingClickAt = now + UPPERCUT_INPUT_WINDOW
 	else
 		sendClick(false)
 	end
@@ -96,7 +101,7 @@ local function requestUppercut()
 	local recovering = character and character:GetAttribute("CombatState") == "Attacking" and now < nextClickTime
 
 	if
-		(not attackHeld and pendingClick == 0 and not recovering)
+		(not attackHeld and pendingClickAt == 0 and not recovering)
 		or not canUppercut(now)
 		or UserInputService:GetFocusedTextBox()
 	then
@@ -104,8 +109,9 @@ local function requestUppercut()
 	end
 
 	uppercutQueued = true
-	pendingClick = math.max(nextClickTime, now)
-	predictedLockUntil = pendingClick + 0.25
+	pendingClickAt = math.max(nextClickTime, now)
+	predictedLockUntil = pendingClickAt + JUMP_LOCK_GRACE
+
 	if refreshJump then
 		refreshJump()
 	end
@@ -146,7 +152,7 @@ local function clearCharacter()
 	CombatInterface.reset()
 	table.clear(heldSkills)
 	uppercutUntil = 0
-	pendingClick = 0
+	pendingClickAt = 0
 	uppercutQueued = false
 	predictedLockUntil = 0
 	refreshJump = nil
@@ -235,7 +241,7 @@ function combat.init()
 			attackHeld = held
 
 			if held then
-				nextRequest = os.clock() + 0.1
+				nextAttackRequestAt = os.clock() + ATTACK_REPEAT_INTERVAL
 				attack()
 			end
 		end,
@@ -270,7 +276,7 @@ function combat.init()
 			requestUppercut()
 		elseif input.UserInputType == Enum.UserInputType.MouseButton1 or input.KeyCode == Enum.KeyCode.ButtonR2 then
 			attackHeld = true
-			nextRequest = os.clock() + 0.1
+			nextAttackRequestAt = os.clock() + ATTACK_REPEAT_INTERVAL
 			attack()
 		elseif input.KeyCode == Enum.KeyCode.F or input.KeyCode == Enum.KeyCode.ButtonL2 then
 			keyboardBlock = true
@@ -310,12 +316,14 @@ function combat.init()
 		attackHeld = false
 		keyboardBlock = false
 		buttonBlock = false
-		pendingClick = 0
+		pendingClickAt = 0
 		uppercutQueued = false
 		predictedLockUntil = 0
+
 		if refreshJump then
 			refreshJump()
 		end
+
 		block(false)
 	end
 
@@ -323,28 +331,33 @@ function combat.init()
 	UserInputService.TextBoxFocused:Connect(cancelInput)
 	UserInputService.GamepadDisconnected:Connect(cancelInput)
 	GuiService.MenuOpened:Connect(cancelInput)
+
 	RunService.Heartbeat:Connect(function()
 		local now = workspace:GetServerTimeNow()
-		if pendingClick > 0 and now >= pendingClick then
+
+		if pendingClickAt > 0 and now >= pendingClickAt then
 			local uppercut = uppercutQueued and canUppercut(now)
-			pendingClick = 0
+			pendingClickAt = 0
 			uppercutQueued = false
+
 			if uppercut then
 				uppercutUntil = 0
 			end
 
 			sendClick(uppercut)
-			nextRequest = os.clock() + 0.1
+			nextAttackRequestAt = os.clock() + ATTACK_REPEAT_INTERVAL
 		end
+
 		if predictedLockUntil > 0 and now >= predictedLockUntil then
 			predictedLockUntil = 0
+
 			if refreshJump then
 				refreshJump()
 			end
 		end
 
-		if attackHeld and os.clock() >= nextRequest then
-			nextRequest = os.clock() + 0.1
+		if attackHeld and os.clock() >= nextAttackRequestAt then
+			nextAttackRequestAt = os.clock() + ATTACK_REPEAT_INTERVAL
 			attack()
 		end
 	end)
