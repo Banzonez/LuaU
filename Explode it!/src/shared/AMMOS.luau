@@ -1,16 +1,20 @@
 local AMMOS_TYPES = {
-     "Munition",
-	"Bomb", -- AINDA EM DESENVOLVIMENTO
+	"Damage",
+	"Bomb",
+}
+
+local RELOAD_TIME = {
+	Gun = 1,
+	RocketLauncher = 3
 }
 
 local DEFAULT_AMMOS = {
-	Gun = {
-		[AMMOS_TYPES[1]] = 8,
-		[AMMOS_TYPES[2]] = 1,
-	},
+	Gun = 8,
+	RocketLauncher = 2,
 }
 
 return {
 	AMMOS_TYPES,
-     DEFAULT_AMMOS
+	DEFAULT_AMMOS,
+	RELOAD_TIME
 }
