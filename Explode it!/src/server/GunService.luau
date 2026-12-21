@@ -1,5 +1,6 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local ServerScriptService = game:GetService("ServerScriptService")
 local ServerStorage = game:GetService("ServerStorage")
 
@@ -8,10 +9,14 @@ local RechargeEvent = ReplicatedStorage:WaitForChild("RechargeEvent")
 local giveGunEvent = ServerScriptService:WaitForChild("GiveGun")
 
 -- PARÂMETROS
-local params = {}
+local projectiles = {}
 
 local debounce = {}
-local dbTime = 0.35 * 1000 -- O debounce é feito em milisegundos, por isso o * 1000
+local SHOT_COOLDOWN = 0.35
+
+local REQUEST_COOLDOWN = 0.15
+local lastRechargeRequest = {}
+local PROJECTILE_SPEED = 350
 
 local GUN_NAMES = {
 	"Gun",
@@ -25,9 +30,9 @@ local RELOAD_TIME = Ammos[3]
 
 local SHOT_DISTANCE = 1000
 
-local ExplosionArea = Vector3.new(2, 2, 2)
-
-local randomGenerator = Random.new()
+local EXPLOSION_RADIUS = 2
+local EXPLOSION_SPEED = 45
+local EXPLOSION_LIFT = 25
 
 local overlapParams = OverlapParams.new()
 overlapParams.RespectCanCollide = true
@@ -41,224 +46,303 @@ local function newParams()
 	return raycastParams
 end
 
-local function switchGuns(oldGun, newGun, char, player)
-	giveGunEvent:Fire(char, newGun, nil, player)
-	oldGun:Destroy()
-end
-
 local function findPlayerGun(char)
-	local gun
-
-	for i, name in pairs(GUN_NAMES) do
-		local possibleGun = char:FindFirstChild(name)
-		if possibleGun then
-			gun = possibleGun
-			break
+	for index, name in ipairs(GUN_NAMES) do
+		local gun = char:FindFirstChild(name)
+		if gun and gun:IsA("Tool") then
+			return gun, index
 		end
 	end
-
-	return gun
+	return nil
 end
 
-local function changeGun(munitionNumber, gun, player)
-	local newGun = ServerStorage:FindFirstChild(GUN_NAMES[munitionNumber])
-	switchGuns(gun, newGun, gun.Parent, player)
-	task.wait()
-	gun = findPlayerGun(player.Character)
+local function changeGun(index, gun, player, char)
+	if gun.Name ~= GUN_NAMES[index] then
+		local template = ServerStorage:FindFirstChild(GUN_NAMES[index])
+		local newGun = giveGunEvent:Invoke(char, template)
+		if not newGun then
+			return
+		end
+
+		gun:Destroy()
+		gun = newGun
+	end
+
+	local munitionType = AMMOS_TYPES[index]
+	local munitionName = "Munition" .. munitionType
+	local maxAmmo = DEFAULT_AMMOS[gun.Name]
+	if player:GetAttribute(munitionName) == nil then
+		player:SetAttribute(munitionName, maxAmmo)
+	end
+
+	player:SetAttribute("MunitionType", munitionType)
+	player:SetAttribute("MaxMunition", maxAmmo)
 end
 
-local function canChangeMunition(munitionNumber, player)
-	return munitionNumber and (typeof(munitionNumber) ~= "number" or #AMMOS_TYPES < munitionNumber)
-		or not player.Character
-end
-
-local function setNewMunition(rechargeGun, DEFAULT_AMMO, munitionNumber, ammos, player, munitionName)
-	local newAmmo = (rechargeGun and DEFAULT_AMMO) -- Recarrega
-		or (munitionNumber and (ammos or DEFAULT_AMMO)) -- Troca a munição sem tirar ou recarregar nada
-		or (not ammos and DEFAULT_AMMO - 1) -- Configuração inicial
-		or (ammos <= 0 and DEFAULT_AMMO) -- Recarregamento por click normal para facilitar ao jogador.
-		or ammos - 1 -- Diminuição normal de munição
-	player:SetAttribute(munitionName, newAmmo)
-
-	return newAmmo
-end
-
--- GERENCIA A MUNIÇÃO
-local function setMunition(player, gun, rechargeGun: boolean?, munitionNumber: number?)
-	if not canChangeMunition(munitionNumber, player) then
+local function reloadGun(player, char, gun, munitionName)
+	local maxAmmo = DEFAULT_AMMOS[gun.Name]
+	if player:GetAttribute("Reloading") or player:GetAttribute(munitionName) == maxAmmo then
 		return
 	end
 
-	local munitionType = player:GetAttribute("MunitionType") or AMMOS_TYPES[1]
-	munitionType = munitionNumber and AMMOS_TYPES[munitionNumber] or munitionType
+	player:SetAttribute("Reloading", true)
+	task.delay(RELOAD_TIME[gun.Name], function()
+		-- Uma recarga antiga não deve mudar a munição depois de um respawn.
+		if player.Parent ~= Players or player.Character ~= char then
+			return
+		end
 
-	-- Troca a arma
-	if munitionNumber and gun.Name ~= GUN_NAMES[munitionNumber] then
-		changeGun(gun, gun.Parent, player)
-	end
-
-	-- Define os novos valores apenas ao trocar de arma, ou estar inicializando a arma
-	local DEFAULT_AMMO = DEFAULT_AMMOS[gun.Name]
-	if player:GetAttribute("MunitionType") ~= munitionType then
-		player:SetAttribute("MunitionType", munitionType)
-		player:SetAttribute("MaxMunition", DEFAULT_AMMO)
-	end
-
-	local munitionName = "Munition" .. munitionType
-	local ammos = player:GetAttribute(munitionName)
-	local newAmmo = setNewMunition(rechargeGun, DEFAULT_AMMO, munitionNumber, ammos, player, munitionName)
-
-	-- Delay de recarregamento
-	if (rechargeGun and DEFAULT_AMMO) or ammos == DEFAULT_AMMO then
-		local timeToReload = RELOAD_TIME[gun.Name]
-		player:SetAttribute("Reloading", true)
-
-		task.delay(timeToReload, function()
-			player:SetAttribute("Reloading", false)
-		end)
-	end
-
-	return newAmmo ~= DEFAULT_AMMO, munitionType
+		local humanoid = char:FindFirstChildWhichIsA("Humanoid")
+		if
+			humanoid
+			and humanoid.Health > 0
+			and (gun.Parent == char or gun.Parent == player:FindFirstChildOfClass("Backpack"))
+		then
+			player:SetAttribute(munitionName, maxAmmo)
+		end
+		player:SetAttribute("Reloading", false)
+	end)
 end
 
-local function Impulse(multiplier): Vector3
-	local x = randomGenerator:NextInteger(-30, 30)
-	local y = randomGenerator:NextInteger(-5, 25)
-	local z = randomGenerator:NextInteger(-30, 30)
-	multiplier = multiplier or 1
+local function canExplodeThis(instance: Instance)
+	local current = instance
+	local canExplode = false
+	while current and not canExplode and current ~= workspace do
+		if current:HasTag("Explodible") then
+			canExplode = true
+		else
+			current = current.Parent
+		end
+	end
 
-	local impulse = Vector3.new(x, y, z) * multiplier
-
-	return impulse
+	return canExplode
 end
 
 -- Explode os blocos e os joga para longe
-local function explodeBlocks(rayResult: RaycastResult)
-	-- Verifica se teve colisão com objeto
-	local instance = rayResult.Instance
-	if not instance then
-		return
-	end
+local function explodeBlocks(position: Vector3)
+	local partsInRadius = workspace:GetPartBoundsInRadius(position, EXPLOSION_RADIUS, overlapParams)
+	local partsToExplode = {}
 
-	-- Verifica se pode explodir
-	local parent = instance
-	local canDestroy = false
-
-	-- Se um ancestral for explodível significa que tudo é explodível.
-	while parent ~= workspace do
-		if parent:HasTag("Explodible") then
-			canDestroy = true
-			break
+	-- Tira o ancorado antes e depois gera a explosão para garantir a impulsão dos objetos
+	for _, part in pairs(partsInRadius) do
+		if part:IsA("BasePart") and canExplodeThis(part) then
+			part.Anchored = false
+			table.insert(partsToExplode, part)
 		end
-
-		parent = parent.Parent
 	end
 
-	if not canDestroy then
-		return
-	end
-
-	local partsToExplode = workspace:GetPartBoundsInBox(CFrame.new(rayResult.Position), ExplosionArea, overlapParams)
-
-	for _, part in pairs(partsToExplode) do
-		part.Anchored = false
-	end
-
-	for _, part in pairs(partsToExplode) do
-		part:ApplyImpulse(Impulse())
+	local pushed = {}
+	for _, part in ipairs(partsToExplode) do
+		local root = part.AssemblyRootPart
+		if root and not pushed[root] and math.isfinite(root.AssemblyMass) then
+			pushed[root] = true
+			local offset = root.AssemblyCenterOfMass - position
+			local outward = if offset.Magnitude > 0 then offset.Unit * EXPLOSION_SPEED else Vector3.zero
+			local velocity = outward + Vector3.yAxis * EXPLOSION_LIFT
+			root:ApplyImpulse(velocity * root.AssemblyMass)
+		end
 	end
 end
 
 -- Da dano no inimigo
 local function applyDamage(rayResult: RaycastResult)
-	local character = rayResult.Instance:FindFirstAncestorWhichIsA("Model")
-	local hum = character and character:FindFirstChildWhichIsA("Humanoid")
-	if hum and hum.Health > 0 then
-		hum:TakeDamage(15)
+	local current = rayResult.Instance.Parent
+	while current and current ~= workspace do
+		local humanoid = current:IsA("Model") and current:FindFirstChildWhichIsA("Humanoid")
+		if humanoid then
+			if humanoid.Health > 0 then
+				humanoid:TakeDamage(15)
+			end
+			return
+		end
+		current = current.Parent
 	end
 end
 
+local function isFiniteVector3(value: Vector3): boolean
+	return math.isfinite(value.X) and math.isfinite(value.Y) and math.isfinite(value.Z)
+end
+
+local function launchProjectile(template, origin, direction, index, raycastParams)
+	local projectile = template:Clone()
+	local pivot = projectile:GetPivot()
+	local modelForward = pivot.LookVector
+	local tipOffset = 0
+	for _, part in ipairs(projectile:GetDescendants()) do
+		if part:IsA("BasePart") then
+			-- Mede a distância da ponta da munição pro pivô
+			local axis = part.CFrame:VectorToObjectSpace(modelForward)
+			local halfSize = part.Size / 2
+			local extent = math.abs(axis.X) * halfSize.X + math.abs(axis.Y) * halfSize.Y + math.abs(axis.Z) * halfSize.Z
+			tipOffset = math.max(tipOffset, (part.Position - pivot.Position):Dot(modelForward) + extent)
+
+			part.Transparency = 0
+			part.Anchored = true
+			part.CanCollide = false
+			part.CanQuery = false
+			part.CanTouch = false
+			part.CastShadow = false
+		end
+	end
+
+	local up = if math.abs(direction.Y) > 0.99 then Vector3.zAxis else Vector3.yAxis
+	local rotation = CFrame.lookAlong(Vector3.zero, direction, up)
+
+	-- A colisão acompanha a ponta. O pivô do modelo fica atrás dela.
+	projectile:PivotTo(CFrame.new(origin - direction * tipOffset) * rotation)
+	projectiles[projectile] = {
+		position = origin,
+		direction = direction,
+		rotation = rotation,
+		tipOffset = tipOffset,
+		remaining = SHOT_DISTANCE,
+		params = raycastParams,
+		index = index,
+	}
+	projectile.Parent = workspace
+end
+
+local function getLivingCharacter(player)
+	local char = player.Character
+	local humanoid = char and char:FindFirstChildWhichIsA("Humanoid")
+	if humanoid and humanoid.Health > 0 then
+		return char
+	end
+	return nil
+end
+
 -- CALCULA DEBOUNCE, ACERTO, E CHAMA AS OUTRAS FUNÇÕES
-FireEvent.OnServerEvent:Connect(function(player, MouseRay)
+FireEvent.OnServerEvent:Connect(function(player, mouseRay)
+	local now = time()
 	if
-		(debounce[player] and (DateTime.now().UnixTimestampMillis - debounce[player]) < dbTime)
-		or player:GetAttribute("Reloading")
-		or typeof(MouseRay) ~= "Ray"
-		or MouseRay.Direction.Magnitude > math.huge
-		or MouseRay.Direction.Magnitude == 0
+		player:GetAttribute("Reloading")
+		or (debounce[player] and now - debounce[player] < SHOT_COOLDOWN)
+		or typeof(mouseRay) ~= "Ray"
 	then
 		return
 	end
 
-	local char = player.Character
-	local Humanoid = char and char:FindFirstChildWhichIsA("Humanoid")
-	if not Humanoid or Humanoid.Health <= 0 then
+	local char = getLivingCharacter(player)
+	if not char then
 		return
 	end
 
-	local raycastParams = params[player] or newParams()
+	local gun, index = findPlayerGun(char)
+	local handle = gun and gun:FindFirstChild("Handle")
+	local muzzle = handle and handle:FindFirstChild("Muzzle")
+	local template = gun and gun:FindFirstChild("Munition")
+	if not muzzle or not muzzle:IsA("Attachment") or not template or not template:IsA("Model") then
+		return
+	end
+
+	local origin = muzzle.WorldPosition
+	local mouseOrigin = mouseRay.Origin
+	local mouseDirection = mouseRay.Direction
+	local length = mouseDirection.Magnitude
+	if
+		not isFiniteVector3(mouseOrigin)
+		or not isFiniteVector3(mouseDirection)
+		or not math.isfinite(length)
+		or length == 0
+		or (mouseOrigin - origin).Magnitude > 100
+	then
+		return
+	end
+
+	local raycastParams = newParams()
 	raycastParams.FilterDescendantsInstances = { char }
-	params[player] = raycastParams
-
-	-- Verificação extra para ter certeza se a arma está na mão
-	local gun = findPlayerGun(char)
-	local muzzle = gun and gun.Handle:FindFirstChild("Muzzle")
-
-	if not gun or not muzzle or not gun["Handle"] then
+	local cameraDt = mouseDirection.Unit * SHOT_DISTANCE
+	local cameraHit = workspace:Raycast(mouseOrigin, cameraDt, raycastParams)
+	local aimPoint = if cameraHit then cameraHit.Position else mouseOrigin + cameraDt
+	local delta = aimPoint - origin
+	if delta.Magnitude == 0 then
 		return
 	end
 
-	-- Aplica o debounce depois de verificar se realmente pode atirar.
-	debounce[player] = DateTime.now().UnixTimestampMillis
-
-	-- Aqui o canShoot detecta se foi um recarregamento.
-	local canShoot, munitionType = setMunition(player, gun)
-	if not canShoot then
+	local munitionName = "Munition" .. AMMOS_TYPES[index]
+	local ammo = player:GetAttribute(munitionName) or DEFAULT_AMMOS[gun.Name]
+	if ammo <= 0 then
+		reloadGun(player, char, gun, munitionName)
 		return
 	end
 
-	-- Raycast do mouse
-	local mouseOrigin = MouseRay.Origin
-	local mouseDirection = MouseRay.Direction
-	local raycastResult = workspace:Raycast(mouseOrigin, mouseDirection * SHOT_DISTANCE, raycastParams)
-	local aimPoint = if raycastResult then raycastResult.Position else mouseOrigin + mouseDirection * SHOT_DISTANCE
+	debounce[player] = now
+	player:SetAttribute(munitionName, ammo - 1)
 
-	-- Raycast da arma até o alvo
-	local rayOrigin = muzzle.WorldPosition
-	local delta = aimPoint - rayOrigin
-	local rayResult = workspace:Raycast(rayOrigin, delta, raycastParams)
-	local finalPoint = if rayResult then rayResult.Position else aimPoint
+	launchProjectile(template, origin, delta.Unit, index, raycastParams)
+	FireEvent:FireClient(player, gun)
 
-	-- Efeitos
-	FireEvent:FireClient(player, rayOrigin, finalPoint)
-	if gun:FindFirstChild("Sound") then
-		gun.Sound:Play()
-	end
-
-	if not rayResult then
-		return
-	end
-
-	if munitionType == AMMOS_TYPES[1] then
-		applyDamage(rayResult)
-	elseif munitionType == AMMOS_TYPES[2] then
-		explodeBlocks(rayResult)
+	local sound = gun:FindFirstChildWhichIsA("Sound")
+	if sound then
+		sound:Play()
 	end
 end)
 
 -- Serve tanto para recarregar, tanto para trocar munição (e arma)
-RechargeEvent.OnServerEvent:Connect(function(player: Player, munitionNumber: number?)
-	local char = player.Character
-	local equippedGun = char and findPlayerGun(char)
-	if equippedGun and not player:GetAttribute("Reloading") then
-		setMunition(player, equippedGun, not munitionNumber, munitionNumber)
+RechargeEvent.OnServerEvent:Connect(function(player, munitionNumber)
+	if player:GetAttribute("Reloading") then
+		return
+	end
+
+	local char = getLivingCharacter(player)
+	if not char then
+		return
+	end
+
+	local gun, index = findPlayerGun(char)
+	if not gun then
+		return
+	end
+
+	local now = time()
+	if lastRechargeRequest[player] and now - lastRechargeRequest[player] < REQUEST_COOLDOWN then
+		return
+	end
+	lastRechargeRequest[player] = now
+
+	if munitionNumber == nil then
+		reloadGun(player, char, gun, "Munition" .. AMMOS_TYPES[index])
+	elseif typeof(munitionNumber) == "number" and AMMOS_TYPES[munitionNumber] then
+		changeGun(munitionNumber, gun, player, char)
+	end
+end)
+
+RunService.Heartbeat:Connect(function(dt)
+	for model, projectile in pairs(projectiles) do
+		if not model.Parent then
+			projectiles[model] = nil
+			continue
+		end
+
+		local step = math.min(PROJECTILE_SPEED * dt, projectile.remaining)
+		local movement = projectile.direction * step
+		local hit = workspace:Raycast(projectile.position, movement, projectile.params)
+
+		projectile.remaining -= step
+		if hit or projectile.remaining <= 0 then
+			projectiles[model] = nil
+			model:Destroy()
+			if hit then
+				if projectile.index == 1 then
+					applyDamage(hit)
+				else
+					explodeBlocks(hit.Position)
+				end
+			end
+			continue
+		end
+
+		projectile.position += movement
+		model:PivotTo(
+			CFrame.new(projectile.position - projectile.direction * projectile.tipOffset) * projectile.rotation
+		)
 	end
 end)
 
 -- LIMPA CACHE
-Players.PlayerRemoving:Connect(function(player: Player)
-	params[player] = nil
+Players.PlayerRemoving:Connect(function(player)
 	debounce[player] = nil
+	lastRechargeRequest[player] = nil
 end)
 
 return {}

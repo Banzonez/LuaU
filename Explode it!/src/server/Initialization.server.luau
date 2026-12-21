@@ -16,45 +16,64 @@ local RechargeEvent = Instance.new("RemoteEvent")
 RechargeEvent.Name = "RechargeEvent"
 RechargeEvent.Parent = ReplicatedStorage
 
-local giveGunEvent = Instance.new("BindableEvent")
+local giveGunEvent = Instance.new("BindableFunction")
 giveGunEvent.Name = "GiveGun"
 giveGunEvent.Parent = ServerScriptService
 
 local AMMOS_TYPES = AMMOS[1]
+local DEFAULT_AMMOS = AMMOS[2]
 
-local attributes = {
-	"MaxMunition",
-	"MunitionType",
-}
-
-for i, k in ipairs(AMMOS_TYPES) do
-	table.insert("Munition" .. k)
-end
-
-local function deleteOldInformations(player)
-	for i, k in ipairs(attributes) do
-		player:SetAttribute(k, nil)
+local function resetMunition(player)
+	player:SetAttribute("Reloading", false)
+	player:SetAttribute("MunitionType", AMMOS_TYPES[1])
+	player:SetAttribute("MaxMunition", DEFAULT_AMMOS.Gun)
+	for _, munitionType in ipairs(AMMOS_TYPES) do
+		player:SetAttribute("Munition" .. munitionType, nil)
 	end
+	player:SetAttribute("Munition" .. AMMOS_TYPES[1], DEFAULT_AMMOS.Gun)
 end
 
 -- DÁ A ARMA E ATIVA SCRIPTS
-local function giveTool(char, tool, script, player)
-	deleteOldInformations(player)
+local function giveTool(char, tool)
+	if not tool or not tool:IsA("Tool") then
+		return
+	end
 
-	script = script or GunHandler
+	local player = Players:GetPlayerFromCharacter(char)
+	local humanoid = char:FindFirstChildWhichIsA("Humanoid")
+	local backpack = player and player:FindFirstChildOfClass("Backpack")
+	if not humanoid or not backpack then
+		return
+	end
 
 	local newTool = tool:Clone()
-	local newScript = script:Clone()
+	local handle = newTool:FindFirstChild("Handle")
+	local munition = newTool:FindFirstChild("Munition")
+	local muzzle = handle and handle:FindFirstChild("Muzzle")
+	if
+		not handle
+		or not handle:IsA("BasePart")
+		or not munition
+		or not munition:IsA("Model")
+		or not muzzle
+		or not muzzle:IsA("Attachment")
+	then
+		newTool:Destroy()
+		warn("Arma sem Handle, Muzzle ou Munition válidos:", tool.Name)
+		return
+	end
 
-	local handle = newTool.Handle
-	for _, part in pairs(newTool:GetDescendants()) do
+	for _, part in ipairs(newTool:GetDescendants()) do
 		if not part:IsA("BasePart") then
 			continue
 		end
 
 		part.CanCollide = false
-		if part.name == "Munition" then
+		if part:IsDescendantOf(munition) then
 			part.Anchored = true
+			part.CanQuery = false
+			part.CanTouch = false
+			part.Transparency = 1
 			continue
 		end
 
@@ -69,18 +88,32 @@ local function giveTool(char, tool, script, player)
 		weld.Parent = handle
 	end
 
+	local newScript = GunHandler:Clone()
 	newScript.Parent = newTool
-	newTool.Parent = char
 	newScript.Enabled = true
+	newTool.Parent = backpack
+	humanoid:EquipTool(newTool)
+	return newTool
 end
 
-Players.PlayerAdded:Connect(function(player: Player)
-	player.CharacterAdded:Connect(function(char: Model)
-		giveTool(char, Gun, GunHandler, player)
-	end)
-end)
+giveGunEvent.OnInvoke = giveTool
 
-giveGunEvent.Event:Connect(giveTool)
+local function setupPlayer(player)
+	local function setupCharacter(char)
+		resetMunition(player)
+		giveTool(char, Gun)
+	end
 
--- Habilita o sistema de tiro no jogo
+	player.CharacterAdded:Connect(setupCharacter)
+	if player.Character then
+		setupCharacter(player.Character)
+	end
+end
+
+Players.PlayerAdded:Connect(setupPlayer)
+for _, player in ipairs(Players:GetPlayers()) do
+	setupPlayer(player)
+end
+
 require(script.Parent.GunService)
+require(script.Parent.BlockService)
