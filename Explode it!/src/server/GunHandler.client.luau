@@ -28,7 +28,7 @@ local inputs = {
 	[Enum.KeyCode.X] = 2,
 }
 
--- FUNÇÃO QUE FAZ O FOV DO PLAYER PISCAR
+-- MAKES THE PLAYER'S FOV BRIEFLY CHANGE
 local function FOVEffect()
 	local currentCamera = workspace.CurrentCamera
 	if not currentCamera then
@@ -70,7 +70,7 @@ local function shotEffect()
 	end
 end
 
----- Mostra a munição pro player
+---- Shows the player their ammo
 local munitionType = if gun.Name == "RocketLauncher" then AMMOS_TYPES[2] else AMMOS_TYPES[1]
 local munitionName = "Munition" .. munitionType
 local maxMunition = DEFAULT_AMMOS[gun.Name]
@@ -103,7 +103,7 @@ AmmoLabel.Visible = gun.Parent == player.Character
 updateAmmoLabel()
 ----
 
--- RECARREGA A ARMA, OU TROCA DE MUNIÇÃO(Trocando de arma também)
+-- RELOADS THE WEAPON OR SWITCHES AMMO (AND THE WEAPON ALONG WITH IT)
 UserInputService.InputBegan:Connect(function(InputObject: InputObject, gameProcessed: boolean)
 	if gameProcessed or gun.Parent ~= player.Character then
 		return
@@ -118,7 +118,7 @@ UserInputService.InputBegan:Connect(function(InputObject: InputObject, gameProce
 	end
 end)
 
--- PEGA PONTO NA TELA E ENVIA PRO SERVIDOR AO TENTAR ATIRAR
+-- GETS THE SCREEN POSITION AND SENDS THE AIM RAY TO THE SERVER WHEN THE PLAYER TRIES TO FIRE
 gun.Activated:Connect(function()
 	local currentCamera = workspace.CurrentCamera
 	if not currentCamera then
@@ -130,7 +130,7 @@ gun.Activated:Connect(function()
 	FireEvent:FireServer(MouseRay)
 end)
 
--- Efeito ao atirar
+-- Firing effect
 local shotConnection = FireEvent.OnClientEvent:Connect(function(firedGun)
 	if firedGun == gun and gun.Parent == player.Character then
 		shotEffect()

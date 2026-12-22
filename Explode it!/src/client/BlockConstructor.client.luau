@@ -22,7 +22,7 @@ local function connectScreenGui(screenGui)
 			return
 		end
 
-          -- Prepara o texto para separação e valida ele
+          -- Prepares the text for splitting and validates it.
 		local sizes = string.split(string.lower(textBox.Text), "x")
 		if #sizes ~= 3 then
 			return

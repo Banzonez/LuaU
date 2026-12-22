@@ -52,14 +52,14 @@ local function createBox(player, size)
 	end
 	forward = forward.Unit
 
-	-- A distância começa na face mais próxima, por isso o centro fica meia profundidade mais longe.
+	-- The distance is measured to the nearest face, so the center is half the box's depth farther away.
 	local center = root.Position + forward * (MINIMUM_DISTANCE + size.Z / 2)
 	local raycastParams = RaycastParams.new()
 	raycastParams.FilterDescendantsInstances = { char, blocks }
 	raycastParams.RespectCanCollide = true
 	raycastParams.IgnoreWater = true
 
-	-- Só posiciona se tiver chão perto
+	-- Only places the box if there is ground nearby.
 	local probe = center + Vector3.yAxis * GROUND_PROBE_HEIGHT
 	local ground = workspace:Raycast(probe, -Vector3.yAxis * GROUND_PROBE_DEPTH, raycastParams)
 	if not ground then
@@ -75,7 +75,7 @@ local function createBox(player, size)
 	box.Name = "Block"
 	box:AddTag("Explodible")
 
-	-- Os deslocamentos são locais à caixa, então a grade inteira acompanha a rotação.
+	-- The offsets are local to the box, so the entire grid rotates with it.
 	for x = 0, countX - 1 do
 		for y = 0, countY - 1 do
 			for z = 0, countZ - 1 do
@@ -87,7 +87,7 @@ local function createBox(player, size)
 	box.Parent = blocks
 end
 
--- Valida, aplica debounce e cria a caixa.
+-- Validates the request, applies the debounce, and creates the box.
 createBlockEvent.OnServerEvent:Connect(function(player, size)
 	if
 		typeof(size) ~= "Vector3"
@@ -111,7 +111,7 @@ Players.PlayerRemoving:Connect(function(player)
 	lastRequest[player] = nil
 end)
 
--- Aplica parent depois do sistema configurar tudo.
+-- Sets the parent after everything is set up.
 createBlockEvent.Parent = ReplicatedStorage
 
 return {}

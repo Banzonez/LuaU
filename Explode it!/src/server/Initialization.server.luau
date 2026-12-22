@@ -5,9 +5,9 @@ local ServerStorage = game:GetService("ServerStorage")
 
 local GunHandler = script.Parent.GunHandler
 local AMMOS = require(ReplicatedStorage.Shared.AMMOS)
-local Gun = ServerStorage.Gun -- Arma padrão
+local Gun = ServerStorage.Gun -- Default weapon
 
--- EVENTO USADO PARA ENVIAR SINAL DE TIRO
+-- EVENT USED TO SEND THE FIRE SIGNAL
 local FireEvent = Instance.new("RemoteEvent")
 FireEvent.Name = "FireEvent"
 FireEvent.Parent = ReplicatedStorage
@@ -33,7 +33,7 @@ local function resetMunition(player)
 	player:SetAttribute("Munition" .. AMMOS_TYPES[1], DEFAULT_AMMOS.Gun)
 end
 
--- DÁ A ARMA E ATIVA SCRIPTS
+-- GIVES THE PLAYER THE WEAPON AND ENABLES ITS SCRIPTS
 local function giveTool(char, tool)
 	if not tool or not tool:IsA("Tool") then
 		return

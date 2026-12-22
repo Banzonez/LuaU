@@ -8,7 +8,7 @@ local FireEvent = ReplicatedStorage:WaitForChild("FireEvent")
 local RechargeEvent = ReplicatedStorage:WaitForChild("RechargeEvent")
 local giveGunEvent = ServerScriptService:WaitForChild("GiveGun")
 
--- PARÂMETROS
+-- PARAMETERS
 local projectiles = {}
 
 local debounce = {}
@@ -37,7 +37,7 @@ local EXPLOSION_LIFT = 25
 local overlapParams = OverlapParams.new()
 overlapParams.RespectCanCollide = true
 
--- PARÂMETROS DE RAYCAST
+-- RAYCAST PARAMETERS
 local function newParams()
 	local raycastParams = RaycastParams.new()
 	raycastParams.IgnoreWater = true
@@ -87,7 +87,7 @@ local function reloadGun(player, char, gun, munitionName)
 
 	player:SetAttribute("Reloading", true)
 	task.delay(RELOAD_TIME[gun.Name], function()
-		-- Uma recarga antiga não deve mudar a munição depois de um respawn.
+		-- A reload from before respawn should not change the ammo afterward.
 		if player.Parent ~= Players or player.Character ~= char then
 			return
 		end
@@ -118,12 +118,12 @@ local function canExplodeThis(instance: Instance)
 	return canExplode
 end
 
--- Explode os blocos e os joga para longe
+-- Blows up the blocks and sends them flying.
 local function explodeBlocks(position: Vector3)
 	local partsInRadius = workspace:GetPartBoundsInRadius(position, EXPLOSION_RADIUS, overlapParams)
 	local partsToExplode = {}
 
-	-- Tira o ancorado antes e depois gera a explosão para garantir a impulsão dos objetos
+	-- Unanchors the parts before the blast so the impulse can move them.
 	for _, part in pairs(partsInRadius) do
 		if part:IsA("BasePart") and canExplodeThis(part) then
 			part.Anchored = false
@@ -144,7 +144,7 @@ local function explodeBlocks(position: Vector3)
 	end
 end
 
--- Da dano no inimigo
+-- Deals damage to the enemy.
 local function applyDamage(rayResult: RaycastResult)
 	local current = rayResult.Instance.Parent
 	while current and current ~= workspace do
@@ -170,7 +170,7 @@ local function launchProjectile(template, origin, direction, index, raycastParam
 	local tipOffset = 0
 	for _, part in ipairs(projectile:GetDescendants()) do
 		if part:IsA("BasePart") then
-			-- Mede a distância da ponta da munição pro pivô
+			-- Measures the distance from the projectile tip to its pivot.
 			local axis = part.CFrame:VectorToObjectSpace(modelForward)
 			local halfSize = part.Size / 2
 			local extent = math.abs(axis.X) * halfSize.X + math.abs(axis.Y) * halfSize.Y + math.abs(axis.Z) * halfSize.Z
@@ -188,7 +188,7 @@ local function launchProjectile(template, origin, direction, index, raycastParam
 	local up = if math.abs(direction.Y) > 0.99 then Vector3.zAxis else Vector3.yAxis
 	local rotation = CFrame.lookAlong(Vector3.zero, direction, up)
 
-	-- A colisão acompanha a ponta. O pivô do modelo fica atrás dela.
+	-- Collision follows the tip. The model's pivot sits behind it.
 	projectile:PivotTo(CFrame.new(origin - direction * tipOffset) * rotation)
 	projectiles[projectile] = {
 		position = origin,
@@ -211,7 +211,7 @@ local function getLivingCharacter(player)
 	return nil
 end
 
--- CALCULA DEBOUNCE, ACERTO, E CHAMA AS OUTRAS FUNÇÕES
+-- CHECKS THE DEBOUNCE, DETERMINES THE HIT, AND CALLS THE OTHER FUNCTIONS
 FireEvent.OnServerEvent:Connect(function(player, mouseRay)
 	local now = time()
 	if
@@ -278,7 +278,7 @@ FireEvent.OnServerEvent:Connect(function(player, mouseRay)
 	end
 end)
 
--- Serve tanto para recarregar, tanto para trocar munição (e arma)
+-- Handles both reloading and switching ammo (and weapons).
 RechargeEvent.OnServerEvent:Connect(function(player, munitionNumber)
 	if player:GetAttribute("Reloading") then
 		return
@@ -339,7 +339,7 @@ RunService.Heartbeat:Connect(function(dt)
 	end
 end)
 
--- LIMPA CACHE
+-- CLEARS THE CACHE
 Players.PlayerRemoving:Connect(function(player)
 	debounce[player] = nil
 	lastRechargeRequest[player] = nil
