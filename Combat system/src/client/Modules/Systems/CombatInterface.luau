@@ -43,7 +43,6 @@ type pressState = {
 }
 
 type callbacks = {
-	attack: () -> (),
 	attackHeld: (boolean) -> (),
 	block: (boolean) -> (),
 	dash: () -> (),
@@ -53,21 +52,28 @@ type callbacks = {
 }
 
 local player = Players.LocalPlayer
-local view: combatView = {
-	abilities = {},
-	abilityCooldowns = {},
-	nextClickTime = 0,
-	nextDashTime = 0,
-	ultCharge = 0,
-	ultRequired = 100,
-	ultExpiresAt = 0,
-}
+
+local function emptyView(): combatView
+	return {
+		abilities = {},
+		abilityCooldowns = {},
+		nextClickTime = 0,
+		nextDashTime = 0,
+		ultCharge = 0,
+		ultRequired = 100,
+		ultExpiresAt = 0,
+	}
+end
+
+local view = emptyView()
 local presses: { [string]: pressState } = {}
 local connections: { RBXScriptConnection } = {}
+
 local gui: ScreenGui? = nil
 local guiWatcher: RBXScriptConnection? = nil
 local bindingQueued = false
 local actions: callbacks? = nil
+
 local chargeTween: Tween? = nil
 local chargeTarget: number? = nil
 local interface = {}
@@ -95,7 +101,7 @@ local function hasChildren(parent: Instance, names: { string }): boolean
 	return true
 end
 
-local function ready(screen: ScreenGui): boolean
+local function isHudReady(screen: ScreenGui): boolean
 	if not hasChildren(screen, { "Hud", "Training", "TrainingMenu", "Touch" }) then
 		return false
 	end
@@ -128,7 +134,7 @@ local function ready(screen: ScreenGui): boolean
 	return true
 end
 
-local function available(key: string): boolean
+local function canUseAbility(key: string): boolean
 	if not gui or not gui.Enabled or UserInputService:GetFocusedTextBox() then
 		return false
 	end
@@ -156,7 +162,7 @@ end
 function interface.beginPress(key: string, input: InputObject?)
 	local press = presses[key]
 
-	if not press or press.startedAt or not available(key) then
+	if not press or press.startedAt or not canUseAbility(key) then
 		return
 	end
 
@@ -183,7 +189,7 @@ function interface.endPress(key: string, cancelled: boolean?)
 	press.progress = -1
 	press.velocity = if cancelled then 0 else 2.2 + strength * 7
 
-	if not cancelled and available(key) and actions then
+	if not cancelled and canUseAbility(key) and actions then
 		if key == "Ult" then
 			actions.ultimate()
 		else
@@ -201,30 +207,23 @@ end
 function interface.reset()
 	interface.cancelPresses()
 	cancelChargeTween()
-	view = {
-		abilities = {},
-		abilityCooldowns = {},
-		nextClickTime = 0,
-		nextDashTime = 0,
-		ultCharge = 0,
-		ultRequired = 100,
-		ultExpiresAt = 0,
-	}
+	view = emptyView()
 end
 
-function interface.updateState(state: combatView)
+function interface.updateState(state: combatView): boolean
 	if state.character ~= player.Character then
-		return
+		return false
 	end
 
 	if view.character == state.character and (state.actionId or 0) < (view.actionId or 0) then
-		return
+		return false
 	end
 
 	view = state
+	return true
 end
 
-local function bindPress(key: string, item: TextButton)
+local function bindAbilityButton(key: string, item: TextButton)
 	local cracks: { Frame } = {}
 	local chips: { Frame } = {}
 	local segments: { { from: Vector2, to: Vector2 } } = {}
@@ -309,7 +308,7 @@ local function bindPress(key: string, item: TextButton)
 	end
 
 	local queued = false
-	local function queueRefresh()
+	local function queueDecorationUpdate()
 		if not queued then
 			queued = true
 			task.defer(function()
@@ -319,8 +318,8 @@ local function bindPress(key: string, item: TextButton)
 		end
 	end
 
-	connect(item.DescendantAdded, queueRefresh)
-	connect(item.DescendantRemoving, queueRefresh)
+	connect(item.DescendantAdded, queueDecorationUpdate)
+	connect(item.DescendantRemoving, queueDecorationUpdate)
 	refreshDecoration()
 	connect(item.InputBegan, function(input: InputObject)
 		if
@@ -354,6 +353,7 @@ function interface.destroy()
 
 	table.clear(connections)
 	table.clear(presses)
+
 	local previous = gui
 	gui = nil
 
@@ -395,7 +395,7 @@ function interface.init(callbacks: callbacks)
 
 	local screen = playerGui:FindFirstChild("CombatInterface")
 
-	if not screen or not screen:IsA("ScreenGui") or not ready(screen) then
+	if not screen or not screen:IsA("ScreenGui") or not isHudReady(screen) then
 		return
 	end
 
@@ -404,21 +404,23 @@ function interface.init(callbacks: callbacks)
 	local title = hud:FindFirstChild("Mode") :: TextLabel
 	local ultimate = hud:FindFirstChild("Ultimate") :: TextButton
 	local ultFill = ultimate:FindFirstChild("Charge") :: Frame
-	bindPress("Ult", ultimate)
+	bindAbilityButton("Ult", ultimate)
+
 	local slots: { [string]: TextLabel } = {}
-	local counters: { [string]: TextLabel } = {}
-	local covers: { [string]: Frame } = {}
+	local cooldownLabels: { [string]: TextLabel } = {}
+	local cooldownBars: { [string]: Frame } = {}
 
 	for index = 1, 4 do
 		local key = tostring(index)
 		local slot = hud:FindFirstChild("Ability" .. key) :: TextButton
-		bindPress(key, slot)
+		bindAbilityButton(key, slot)
 		slots[key] = slot:FindFirstChild("Name") :: TextLabel
-		covers[key] = slot:FindFirstChild("Cooldown") :: Frame
-		counters[key] = slot:FindFirstChild("Remaining") :: TextLabel
+		cooldownBars[key] = slot:FindFirstChild("Cooldown") :: Frame
+		cooldownLabels[key] = slot:FindFirstChild("Remaining") :: TextLabel
 	end
 
 	local healthFill = (hud:FindFirstChild("Health") :: Frame):FindFirstChild("Fill") :: Frame
+
 	local training = screen:FindFirstChild("Training") :: TextButton
 	local menu = screen:FindFirstChild("TrainingMenu") :: Frame
 
@@ -437,17 +439,20 @@ function interface.init(callbacks: callbacks)
 	local attack = controls:FindFirstChild("Attack") :: TextButton
 	local block = controls:FindFirstChild("Block") :: TextButton
 	local dash = controls:FindFirstChild("Dash") :: TextButton
+
 	local savedHudPosition = hud:GetAttribute("HomePosition")
 	local savedControlsPosition = controls:GetAttribute("HomePosition")
 	local hudPosition = if typeof(savedHudPosition) == "UDim2" then savedHudPosition else hud.Position
 	local controlsPosition = if typeof(savedControlsPosition) == "UDim2"
 		then savedControlsPosition
 		else controls.Position
+
 	hud:SetAttribute("HomePosition", hudPosition)
 	controls:SetAttribute("HomePosition", controlsPosition)
+
 	local jumpButton: GuiObject? = nil
 
-	local function layoutTouch()
+	local function positionTouchControls()
 		local jump = jumpButton
 
 		if not UserInputService.TouchEnabled or not jump or not jump.Parent then
@@ -461,35 +466,38 @@ function interface.init(callbacks: callbacks)
 		local panel = controls.AbsoluteSize
 		local right = math.min(origin.X + size.X - 12, jump.AbsolutePosition.X + jump.AbsoluteSize.X)
 		local bottom = jump.AbsolutePosition.Y - 12
+
 		controls.Position = UDim2.fromOffset(right - origin.X, bottom - origin.Y)
 		hud.Position = if size.X < size.Y
 			then UDim2.new(hudPosition.X.Scale, hudPosition.X.Offset, 0, bottom - panel.Y - origin.Y - 12)
 			else hudPosition
 	end
 
-	local function bindJump(item: Instance)
+	local function bindJumpButton(item: Instance)
 		if item.Name ~= "JumpButton" or not item:IsA("GuiObject") or item == jumpButton then
 			return
 		end
 
 		jumpButton = item
-		connect(item:GetPropertyChangedSignal("AbsolutePosition"), layoutTouch)
-		connect(item:GetPropertyChangedSignal("AbsoluteSize"), layoutTouch)
-		layoutTouch()
+		connect(item:GetPropertyChangedSignal("AbsolutePosition"), positionTouchControls)
+		connect(item:GetPropertyChangedSignal("AbsoluteSize"), positionTouchControls)
+		positionTouchControls()
 	end
 
-	connect(playerGui.DescendantAdded, bindJump)
-	connect(screen:GetPropertyChangedSignal("AbsoluteSize"), layoutTouch)
-	connect(screen:GetPropertyChangedSignal("AbsolutePosition"), layoutTouch)
-	connect(controls:GetPropertyChangedSignal("AbsoluteSize"), layoutTouch)
+	connect(playerGui.DescendantAdded, bindJumpButton)
+	connect(screen:GetPropertyChangedSignal("AbsoluteSize"), positionTouchControls)
+	connect(screen:GetPropertyChangedSignal("AbsolutePosition"), positionTouchControls)
+	connect(controls:GetPropertyChangedSignal("AbsoluteSize"), positionTouchControls)
+
 	local existingJump = playerGui:FindFirstChild("JumpButton", true)
 
 	if existingJump then
-		bindJump(existingJump)
+		bindJumpButton(existingJump)
 	end
 
 	local attackInput: InputObject? = nil
 	local blockInput: InputObject? = nil
+
 	connect(attack.InputBegan, function(input: InputObject)
 		if input.UserInputType == Enum.UserInputType.Touch then
 			attackInput = input
@@ -556,8 +564,9 @@ function interface.init(callbacks: callbacks)
 				or math.abs(press.velocity) > 0.001
 			then
 				local progress = 0
+
 				if press.startedAt then
-					if not available(key) then
+					if not canUseAbility(key) then
 						interface.endPress(key, true)
 					else
 						progress = math.clamp((now - press.startedAt) / HOLD_DURATION, 0, 1)
@@ -597,7 +606,7 @@ function interface.init(callbacks: callbacks)
 					end
 					press.button.BackgroundTransparency = if press.startedAt and press.fullSurface
 						then 1
-						elseif available(key) then 0.12
+						elseif canUseAbility(key) then 0.12
 						else 0.45
 				end
 			end
@@ -618,7 +627,7 @@ function interface.init(callbacks: callbacks)
 
 		for key, press in pairs(presses) do
 			if not press.startedAt then
-				press.button.BackgroundTransparency = if available(key) then 0.12 else 0.45
+				press.button.BackgroundTransparency = if canUseAbility(key) then 0.12 else 0.45
 			end
 		end
 
@@ -631,8 +640,8 @@ function interface.init(callbacks: callbacks)
 			end
 
 			local remaining = math.max(0, (view.abilityCooldowns[key] or 0) - serverNow)
-			counters[key].Text = if remaining > 0 then string.format("%.1f", remaining) else ""
-			covers[key].Size = UDim2.fromScale(1, if remaining > 0 then 1 else 0)
+			cooldownLabels[key].Text = if remaining > 0 then string.format("%.1f", remaining) else ""
+			cooldownBars[key].Size = UDim2.fromScale(1, if remaining > 0 then 1 else 0)
 		end
 
 		local active = view.ultExpiresAt > serverNow
@@ -671,6 +680,7 @@ function interface.init(callbacks: callbacks)
 		end
 
 		ultFill.BackgroundColor3 = if active then Color3.fromRGB(255, 187, 91) else ACCENT
+
 		local character = player.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		local healthRatio = if humanoid then math.clamp(humanoid.Health / math.max(1, humanoid.MaxHealth), 0, 1) else 0

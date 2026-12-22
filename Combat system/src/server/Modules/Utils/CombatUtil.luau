@@ -11,7 +11,7 @@ local StateHandler = require(script.Parent.Parent.Systems.CombatStateHandler)
 local CombatSetup = require(script.Parent.Parent.Systems.CombatSetup)
 
 local DEBUG_HITBOXES = false
-local animationFallbacks = {
+local ANIMATION_FALLBACKS = {
 	Downcut = "Click4",
 	DashFront = "Click1",
 	Ability1 = "Click1",
@@ -145,7 +145,7 @@ local function prepareAnimation(slot: Animation)
 	end
 end
 
-local function findInStyle(parent: Instance?, name: string, rigType: Enum.HumanoidRigType?): Animation?
+local function findAnimation(parent: Instance?, name: string, rigType: Enum.HumanoidRigType?): Animation?
 	local overrides = parent and rigType and parent:FindFirstChild(rigType.Name)
 	local slot = (overrides and overrides:FindFirstChild(name)) or (parent and parent:FindFirstChild(name))
 
@@ -167,10 +167,10 @@ function utils.getAnimation(styleName: string, animationName: string, rigType: E
 
 	local style = folder:FindFirstChild(styleName)
 	local basic = folder:FindFirstChild("MuayThai")
-	local animation = findInStyle(style, animationName, rigType) or findInStyle(basic, animationName, rigType)
-	local fallback = animationFallbacks[animationName]
+	local animation = findAnimation(style, animationName, rigType) or findAnimation(basic, animationName, rigType)
+	local fallback = ANIMATION_FALLBACKS[animationName]
 
-	return animation or (if fallback then findInStyle(basic, fallback, rigType) else nil)
+	return animation or (if fallback then findAnimation(basic, fallback, rigType) else nil)
 end
 
 local function getTrack(character: Model, animation: Animation): AnimationTrack?
@@ -308,7 +308,7 @@ local function clearCharacter(character: Model)
 	end
 end
 
-local function targetData(part: BasePart): (Model?, Humanoid?, BasePart?)
+local function getTarget(part: BasePart): (Model?, Humanoid?, BasePart?)
 	local current: Instance? = part
 
 	while current and current ~= workspace do
@@ -356,9 +356,9 @@ end
 local function hasLineOfSight(character: Model, target: Model, from: Vector3, to: Vector3): boolean
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { character, target }
-	params.RespectCanCollide = true
 	local excluded: { Instance } = { character, target }
+	params.FilterDescendantsInstances = excluded
+	params.RespectCanCollide = true
 
 	for _ = 1, 16 do
 		local result = workspace:Raycast(from, to - from, params)
@@ -371,7 +371,7 @@ local function hasLineOfSight(character: Model, target: Model, from: Vector3, to
 		local model: Model? = nil
 
 		if part:IsA("BasePart") then
-			model = targetData(part)
+			model = getTarget(part)
 		end
 
 		if not model then
@@ -402,21 +402,22 @@ local function applyHit(
 		return 0
 	end
 
-	local targetState = StateHandler.getCharacterState(target)
-	local targetObj = CombatSetup.getCharacterObj(target) or CombatSetup.createCharacterObj(target)
+	local targetObject = CombatSetup.getCharacterObj(target) or CombatSetup.createCharacterObj(target)
+	local targetState = targetObject.State
 
 	if targetState.State == "Blocking" then
 		local offset = attackerRoot.Position - root.Position
 		local horizontal = Vector3.new(offset.X, 0, offset.Z)
 		local look = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
 		local frontal = horizontal.Magnitude < 0.01
-			or look:Dot(horizontal.Unit) >= math.cos(math.rad(targetObj.Settings.blockAngle))
+			or look:Dot(horizontal.Unit) >= math.cos(math.rad(targetObject.Settings.blockAngle))
+
 		if frontal then
 			if not StateHandler.damageGuard(targetState, settings.guardDamage or 1, settings.guardBreak) then
 				return 0
 			end
 
-			StateHandler:StunHumanoid(humanoid, targetObj.Settings.guardBreakStun)
+			StateHandler:StunHumanoid(humanoid, targetObject.Settings.guardBreakStun)
 		end
 	end
 
@@ -451,7 +452,6 @@ local function queryAttack(character: Model, attack: activeAttack, pose: CFrame?
 		or attackerHumanoid.Health <= 0
 	then
 		utils.cancelAttack(character)
-
 		return
 	end
 
@@ -465,7 +465,6 @@ local function queryAttack(character: Model, attack: activeAttack, pose: CFrame?
 
 	if not StateHandler.validMovement(character) then
 		utils.cancelAttack(character)
-
 		return
 	end
 
@@ -473,11 +472,13 @@ local function queryAttack(character: Model, attack: activeAttack, pose: CFrame?
 	local trainingOwner = character:GetAttribute("TrainingOwner")
 	local hitboxCFrame = attackPose * settings.hitboxOffset
 	updateDebug(attack, hitboxCFrame)
+
 	local seen: { [Humanoid]: boolean } = {}
 	local targets: { hitTarget } = {}
+	local minimumDot = math.cos(math.rad(settings.maxAngle))
 
 	for _, part in ipairs(workspace:GetPartBoundsInBox(hitboxCFrame, settings.hitboxSize, attack.params)) do
-		local target, humanoid, targetRoot = targetData(part)
+		local target, humanoid, targetRoot = getTarget(part)
 
 		if
 			not target
@@ -505,7 +506,7 @@ local function queryAttack(character: Model, attack: activeAttack, pose: CFrame?
 		local offset = targetRoot.Position - attackPose.Position
 		local distance = offset.Magnitude
 
-		if distance > 0.01 and attackPose.LookVector:Dot(offset / distance) < math.cos(math.rad(settings.maxAngle)) then
+		if distance > 0.01 and attackPose.LookVector:Dot(offset / distance) < minimumDot then
 			continue
 		end
 
@@ -533,6 +534,7 @@ local function queryAttack(character: Model, attack: activeAttack, pose: CFrame?
 
 		attack.hitHumanoids[target.humanoid] = true
 		attack.hitCount += 1
+
 		local damage = applyHit(character, target.character, target.humanoid, target.root, settings)
 
 		if damage > 0 and attack.onHit then
@@ -568,13 +570,16 @@ function utils.startAttack(
 	onHit: ((Model, number) -> ())?
 )
 	utils.cancelAttack(character)
+
 	local params = OverlapParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	params.FilterDescendantsInstances = { character }
+
+	local state = StateHandler.getCharacterState(character)
 	local attack: activeAttack = {
-		state = StateHandler.getCharacterState(character),
+		state = state,
 		previousPose = nil,
-		actionId = StateHandler.getCharacterState(character).actionId,
+		actionId = state.actionId,
 		settings = table.clone(settings),
 		startsAt = os.clock() + settings.hitDelay,
 		endsAt = nil,
@@ -585,7 +590,9 @@ function utils.startAttack(
 		debugPart = nil,
 		onHit = onHit,
 	}
+
 	attacks[character] = attack
+
 	local track = utils.playAnimation(character, styleName, settings.animation)
 
 	if track and settings.useHitMarker then
@@ -730,12 +737,13 @@ function utils.init()
 				local root = getRoot(character)
 
 				if root then
-					local previous = attack.previousPose or root.CFrame
-					local distance = (root.Position - previous.Position).Magnitude
+					local previousPose = attack.previousPose or root.CFrame
+					local distance = (root.Position - previousPose.Position).Magnitude
+					-- Check the space between frames so a fast dash can still hit.
 					local steps = math.clamp(math.ceil(distance / 2), 1, 6)
 
 					for step = 1, steps do
-						queryAttack(character, attack, previous:Lerp(root.CFrame, step / steps))
+						queryAttack(character, attack, previousPose:Lerp(root.CFrame, step / steps))
 					end
 
 					attack.previousPose = root.CFrame
@@ -783,17 +791,22 @@ function utils.init()
 				stopMovement(character)
 			else
 				local velocity = movement.root.AssemblyLinearVelocity
+				local horizontal = Vector3.new(velocity.X, 0, velocity.Z)
+
+				if horizontal.Magnitude <= 0.01 then
+					continue
+				end
+
 				local params = RaycastParams.new()
 				params.FilterType = Enum.RaycastFilterType.Exclude
 				params.FilterDescendantsInstances = { character }
 				params.RespectCanCollide = true
 
 				if
-					Vector3.new(velocity.X, 0, velocity.Z).Magnitude > 0.01
-					and workspace:Blockcast(
+					workspace:Blockcast(
 						movement.root.CFrame,
 						Vector3.new(2, 2, 2),
-						Vector3.new(velocity.X, 0, velocity.Z) * delta + Vector3.new(velocity.X, 0, velocity.Z).Unit * 1,
+						horizontal * delta + horizontal.Unit,
 						params
 					)
 				then

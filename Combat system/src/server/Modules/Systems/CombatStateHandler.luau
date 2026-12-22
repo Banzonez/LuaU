@@ -6,6 +6,7 @@ local RunService = game:GetService("RunService")
 
 local Types = require(ReplicatedStorage.Shared.Types)
 
+local POSITION_LIMIT = 1000000
 local MAX_GUARD = 15
 local GUARD_REGEN_DELAY = 2.5
 local GUARD_REGEN_RATE = 2
@@ -18,28 +19,27 @@ type movementData = {
 	jumpEnabled: boolean,
 }
 
+type movementCheck = {
+	position: Vector3,
+	updatedAt: number,
+	allowance: number,
+	authorized: number,
+	blockedUntil: number,
+	verticalCredit: number,
+	authorizedUntil: number,
+}
+
 local playerStates: { [Player]: Types.PlayerCombatState } = {}
 local characterStates: { [Model]: Types.PlayerCombatState } = {}
 local movement: { [Model]: movementData } = {}
 local pendingWalkSpeed: { [Model]: number? } = {}
 local connections: { [Model]: { RBXScriptConnection } } = {}
-local motion: {
-	[Model]: {
-		position: Vector3,
-		updatedAt: number,
-		allowance: number,
-		authorized: number,
-		blockedUntil: number,
-		verticalCredit: number,
-		authorizedUntil: number,
-	},
-} =
-	{}
-local revision = 0
+local movementChecks: { [Model]: movementCheck } = {}
+local lastActionId = 0
 local initialized = false
 local states = { changed = Instance.new("BindableEvent") }
 
-local function basicState(): Types.PlayerCombatState
+local function createState(): Types.PlayerCombatState
 	return {
 		State = "Idle",
 		actionId = 0,
@@ -113,7 +113,7 @@ function states.removeCharacter(character: Model)
 	character:SetAttribute("UltCharge", 0)
 	character:SetAttribute("UltExpiresAt", 0)
 	characterStates[character] = nil
-	motion[character] = nil
+	movementChecks[character] = nil
 	local player = Players:GetPlayerFromCharacter(character)
 
 	if player then
@@ -141,9 +141,10 @@ function states.getCharacterState(character: Model): Types.PlayerCombatState
 	end
 
 	local player = Players:GetPlayerFromCharacter(character)
-	local state: Types.PlayerCombatState = if player then (playerStates[player] or basicState()) else basicState()
-	revision += 1
-	state.actionId = revision
+	local state = (player and playerStates[player]) or createState()
+
+	lastActionId += 1
+	state.actionId = lastActionId
 	characterStates[character] = state
 
 	if player then
@@ -152,6 +153,7 @@ function states.getCharacterState(character: Model): Types.PlayerCombatState
 
 	character:SetAttribute("CombatState", state.State)
 	character:SetAttribute("CombatJumpLocked", false)
+
 	local characterConnections = {}
 	connections[character] = characterConnections
 	table.insert(
@@ -236,10 +238,10 @@ function states.authorizeMovement(character: Model, distance: number)
 		return
 	end
 
-	local record = motion[character]
+	local check = movementChecks[character]
 
-	if not record then
-		record = {
+	if not check then
+		check = {
 			position = root.Position,
 			updatedAt = os.clock(),
 			allowance = 0,
@@ -248,15 +250,15 @@ function states.authorizeMovement(character: Model, distance: number)
 			verticalCredit = 5,
 			authorizedUntil = 0,
 		}
-		motion[character] = record
+		movementChecks[character] = check
 	end
 
-	record.authorized = math.min(300, record.authorized + math.max(0, distance))
-	record.authorizedUntil = os.clock() + 1.5
+	check.authorized = math.min(300, check.authorized + math.max(0, distance))
+	check.authorizedUntil = os.clock() + 1.5
 end
 
 function states.acceptTeleport(character: Model)
-	motion[character] = nil
+	movementChecks[character] = nil
 	states.authorizeMovement(character, 0)
 end
 
@@ -275,53 +277,55 @@ function states.validMovement(character: Model): boolean
 	local position = root.Position
 
 	if
-		position.X ~= position.X
-		or position.Y ~= position.Y
-		or position.Z ~= position.Z
-		or math.abs(position.X) > 1000000
-		or math.abs(position.Y) > 1000000
-		or math.abs(position.Z) > 1000000
+		not (
+			math.abs(position.X) <= POSITION_LIMIT
+			and math.abs(position.Y) <= POSITION_LIMIT
+			and math.abs(position.Z) <= POSITION_LIMIT
+		)
 	then
 		return false
 	end
 
-	local record = motion[character]
+	local check = movementChecks[character]
 
-	if not record then
+	if not check then
 		states.authorizeMovement(character, 0)
 
 		return false
 	end
 
 	local now = os.clock()
-	local elapsed = math.min(now - record.updatedAt, 0.5)
-	local offset = position - record.position
+	local elapsed = math.min(now - check.updatedAt, 0.5)
+	local offset = position - check.position
 	local horizontal = Vector3.new(offset.X, 0, offset.Z).Magnitude
-	local walk = math.max(16, humanoid.WalkSpeed)
-	local budget = math.min(10, record.allowance + elapsed * walk * 1.5)
 
-	if now > record.authorizedUntil then
-		record.authorized = 0
+	local walkSpeed = math.max(16, humanoid.WalkSpeed)
+	local horizontalBudget = math.min(10, check.allowance + elapsed * walkSpeed * 1.5)
+
+	if now > check.authorizedUntil then
+		check.authorized = 0
 	end
 
-	local verticalBudget = math.min(10, record.verticalCredit + elapsed * 500)
+	local verticalBudget = math.min(10, check.verticalCredit + elapsed * 500)
+	local extraDistance = check.authorized + 5
 
-	if horizontal > budget + record.authorized + 5 or math.abs(offset.Y) > verticalBudget + record.authorized + 5 then
-		record.blockedUntil = now + 0.5
-		root.CFrame = CFrame.new(record.position) * root.CFrame.Rotation
+	if horizontal > horizontalBudget + extraDistance or math.abs(offset.Y) > verticalBudget + extraDistance then
+		check.blockedUntil = now + 0.5
+		root.CFrame = CFrame.new(check.position) * root.CFrame.Rotation
 		root.AssemblyLinearVelocity = Vector3.zero
-		record.updatedAt = now
+		check.updatedAt = now
 
 		return false
 	end
 
-	record.authorized = math.max(0, record.authorized - math.max(0, horizontal - budget))
-	record.allowance = math.max(-5, budget - horizontal)
-	record.verticalCredit = math.max(-5, verticalBudget - math.abs(offset.Y))
-	record.position = position
-	record.updatedAt = now
+	check.authorized = math.max(0, check.authorized - math.max(0, horizontal - horizontalBudget))
+	check.allowance = math.max(-5, horizontalBudget - horizontal)
+	check.verticalCredit = math.max(-5, verticalBudget - math.abs(offset.Y))
 
-	return now >= record.blockedUntil
+	check.position = position
+	check.updatedAt = now
+
+	return now >= check.blockedUntil
 end
 
 function states:GetPlayerState(player: Player): Types.PlayerCombatState
@@ -334,7 +338,7 @@ function states:GetPlayerState(player: Player): Types.PlayerCombatState
 	local state = playerStates[player]
 
 	if not state then
-		state = basicState()
+		state = createState()
 
 		if player.Parent == Players then
 			playerStates[player] = state
@@ -352,8 +356,8 @@ function states.setCharacterState(character: Model, state: Types.CombatState, du
 	local playerState = states.getCharacterState(character)
 
 	playerState.State = state
-	revision += 1
-	playerState.actionId = revision
+	lastActionId += 1
+	playerState.actionId = lastActionId
 	playerState.stateExpiresAt = if duration and duration > 0 then os.clock() + duration else 0
 	updateMovement(character, state, walkSpeed)
 	character:SetAttribute("CombatState", state)
@@ -377,6 +381,7 @@ function states:StunHumanoid(humanoid: Humanoid, duration: number)
 
 	local state = states.getCharacterState(character)
 	local remaining = if state.State == "Stunned" then state.stateExpiresAt - os.clock() else 0
+
 	state.ClickCombo = 0
 	state.ComboExpiresAt = 0
 	states.setCharacterState(character, "Stunned", math.max(duration, remaining))
@@ -384,7 +389,7 @@ end
 
 local function setupPlayer(player: Player)
 	local function characterAdded(character: Model)
-		playerStates[player] = basicState()
+		playerStates[player] = createState()
 		states.getCharacterState(character)
 		states.acceptTeleport(character)
 	end
@@ -405,6 +410,7 @@ function states.init()
 	end
 
 	initialized = true
+
 	Players.PlayerAdded:Connect(setupPlayer)
 	Players.PlayerRemoving:Connect(function(player: Player)
 		if player.Character then
@@ -416,6 +422,7 @@ function states.init()
 
 	RunService.Heartbeat:Connect(function()
 		local currentTime = os.clock()
+		local serverTime = workspace:GetServerTimeNow()
 
 		for character, state in pairs(characterStates) do
 			states.validMovement(character)
@@ -429,7 +436,7 @@ function states.init()
 				states.setCharacterState(character, "Idle")
 			end
 
-			if state.ultExpiresAt > 0 and workspace:GetServerTimeNow() >= state.ultExpiresAt then
+			if state.ultExpiresAt > 0 and serverTime >= state.ultExpiresAt then
 				state.ultExpiresAt = 0
 				character:SetAttribute("UltExpiresAt", 0)
 			end

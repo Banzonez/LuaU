@@ -32,18 +32,21 @@ local abilityKeys = {
 
 local characterConnections: { RBXScriptConnection } = {}
 local characterRevision = 0
+
 local attackHeld = false
-local keyboardBlock = false
-local buttonBlock = false
+local blockKeyHeld = false
+local touchBlockHeld = false
 local nextAttackRequestAt = 0
+
 local uppercutFrom = 0
 local uppercutUntil = 0
 local nextClickTime = 0
 local pendingClickAt = 0
 local uppercutQueued = false
-local predictedLockUntil = 0
+local jumpLockedUntil = 0
 local refreshJump: (() -> ())? = nil
-local heldSkills: { [Enum.KeyCode]: string } = {}
+
+local heldAbilities: { [Enum.KeyCode]: string } = {}
 local initialized = false
 local combat = {}
 
@@ -95,6 +98,15 @@ local function attack()
 	end
 end
 
+local function holdAttack(held: boolean)
+	attackHeld = held
+
+	if held then
+		nextAttackRequestAt = os.clock() + ATTACK_REPEAT_INTERVAL
+		attack()
+	end
+end
+
 local function requestUppercut()
 	local now = workspace:GetServerTimeNow()
 	local character = player.Character
@@ -110,7 +122,7 @@ local function requestUppercut()
 
 	uppercutQueued = true
 	pendingClickAt = math.max(nextClickTime, now)
-	predictedLockUntil = pendingClickAt + JUMP_LOCK_GRACE
+	jumpLockedUntil = pendingClickAt + JUMP_LOCK_GRACE
 
 	if refreshJump then
 		refreshJump()
@@ -129,36 +141,43 @@ local function dash()
 		- (if UserInputService:IsKeyDown(Enum.KeyCode.A) then 1 else 0)
 	local z = (if UserInputService:IsKeyDown(Enum.KeyCode.S) then 1 else 0)
 		- (if UserInputService:IsKeyDown(Enum.KeyCode.W) then 1 else 0)
+
 	local camera = workspace.CurrentCamera
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local direction = if camera and (x ~= 0 or z ~= 0)
-		then camera.CFrame:VectorToWorldSpace(Vector3.new(x, 0, z))
-		else (if humanoid and humanoid.MoveDirection.Magnitude > 0.1
-			then humanoid.MoveDirection
-			else root.CFrame.LookVector)
+	local direction = root.CFrame.LookVector
+
+	if camera and (x ~= 0 or z ~= 0) then
+		direction = camera.CFrame:VectorToWorldSpace(Vector3.new(x, 0, z))
+	elseif humanoid and humanoid.MoveDirection.Magnitude > 0.1 then
+		direction = humanoid.MoveDirection
+	end
+
 	local horizontal = Vector3.new(direction.X, 0, direction.Z)
 
-	if horizontal.Magnitude > 0.01 then
-		local relative = if camera then camera.CFrame:VectorToObjectSpace(horizontal.Unit) else Vector3.new(0, 0, -1)
-		local name = if math.abs(relative.Z) >= math.abs(relative.X)
-			then (if relative.Z < 0 then "Front" else "Back")
-			else (if relative.X < 0 then "Left" else "Right")
-		combatEvent:FireServer("Dash", horizontal.Unit, name)
+	if horizontal.Magnitude <= 0.01 then
+		return
 	end
+
+	-- The server determines the dash type from the character's facing.
+	combatEvent:FireServer("Dash", horizontal.Unit)
 end
 
 local function clearCharacter()
 	characterRevision += 1
 	CombatInterface.reset()
-	table.clear(heldSkills)
+	table.clear(heldAbilities)
+
+	uppercutFrom = 0
+	nextClickTime = 0
 	uppercutUntil = 0
 	pendingClickAt = 0
 	uppercutQueued = false
-	predictedLockUntil = 0
+	jumpLockedUntil = 0
 	refreshJump = nil
+
 	attackHeld = false
-	keyboardBlock = false
-	buttonBlock = false
+	blockKeyHeld = false
+	touchBlockHeld = false
 
 	for _, connection in ipairs(characterConnections) do
 		connection:Disconnect()
@@ -173,6 +192,7 @@ local function setupCharacter(character: Model)
 	end
 
 	clearCharacter()
+
 	local revision = characterRevision
 	local instance = character:WaitForChild("Humanoid", 10)
 
@@ -190,7 +210,7 @@ local function setupCharacter(character: Model)
 
 	local function updateJump()
 		local locked = character:GetAttribute("CombatJumpLocked") == true
-			or predictedLockUntil > workspace:GetServerTimeNow()
+			or jumpLockedUntil > workspace:GetServerTimeNow()
 		humanoid:SetStateEnabled(Enum.HumanoidStateType.Jumping, not locked and jumpEnabled)
 
 		if locked then
@@ -202,13 +222,15 @@ local function setupCharacter(character: Model)
 	table.insert(
 		characterConnections,
 		character:GetAttributeChangedSignal("CombatState"):Connect(function()
-			if character:GetAttribute("CombatState") == "Idle" and (keyboardBlock or buttonBlock) then
+			if character:GetAttribute("CombatState") == "Idle" and (blockKeyHeld or touchBlockHeld) then
 				block(true)
 			end
 		end)
 	)
+
 	refreshJump = updateJump
 	updateJump()
+
 	table.insert(
 		characterConnections,
 		character:GetAttributeChangedSignal("CombatStyle"):Connect(function()
@@ -224,30 +246,22 @@ function combat.init()
 	end
 
 	initialized = true
+
 	combatEvent.OnClientEvent:Connect(function(action: string, value)
-		if action == "State" and type(value) == "table" then
-			if value.character == player.Character then
-				uppercutFrom = value.uppercutFrom or 0
-				nextClickTime = value.nextClickTime
-				uppercutUntil = value.uppercutUntil or 0
-			end
-			CombatInterface.updateState(value)
+		if action ~= "State" or type(value) ~= "table" or not CombatInterface.updateState(value) then
+			return
 		end
+
+		uppercutFrom = value.uppercutFrom or 0
+		nextClickTime = value.nextClickTime
+		uppercutUntil = value.uppercutUntil or 0
 	end)
 
 	CombatInterface.init({
-		attack = attack,
-		attackHeld = function(held)
-			attackHeld = held
-
-			if held then
-				nextAttackRequestAt = os.clock() + ATTACK_REPEAT_INTERVAL
-				attack()
-			end
-		end,
+		attackHeld = holdAttack,
 		block = function(held)
-			buttonBlock = held
-			block(keyboardBlock or buttonBlock)
+			touchBlockHeld = held
+			block(blockKeyHeld or touchBlockHeld)
 		end,
 		dash = dash,
 		ability = function(key)
@@ -260,6 +274,7 @@ function combat.init()
 			combatEvent:FireServer("Npc", mode)
 		end,
 	})
+
 	player.CharacterAdded:Connect(setupCharacter)
 	player.CharacterRemoving:Connect(clearCharacter)
 
@@ -275,50 +290,48 @@ function combat.init()
 		if input.KeyCode == Enum.KeyCode.Space or input.KeyCode == Enum.KeyCode.ButtonA then
 			requestUppercut()
 		elseif input.UserInputType == Enum.UserInputType.MouseButton1 or input.KeyCode == Enum.KeyCode.ButtonR2 then
-			attackHeld = true
-			nextAttackRequestAt = os.clock() + ATTACK_REPEAT_INTERVAL
-			attack()
+			holdAttack(true)
 		elseif input.KeyCode == Enum.KeyCode.F or input.KeyCode == Enum.KeyCode.ButtonL2 then
-			keyboardBlock = true
+			blockKeyHeld = true
 			block(true)
 		elseif input.KeyCode == Enum.KeyCode.Q or input.KeyCode == Enum.KeyCode.ButtonB then
 			dash()
 		elseif abilityKeys[input.KeyCode] then
-			heldSkills[input.KeyCode] = abilityKeys[input.KeyCode]
+			heldAbilities[input.KeyCode] = abilityKeys[input.KeyCode]
 			CombatInterface.beginPress(abilityKeys[input.KeyCode])
 		elseif input.KeyCode == Enum.KeyCode.G or input.KeyCode == Enum.KeyCode.DPadUp then
-			heldSkills[input.KeyCode] = "Ult"
+			heldAbilities[input.KeyCode] = "Ult"
 			CombatInterface.beginPress("Ult")
 		end
 	end)
 
 	UserInputService.InputEnded:Connect(function(input: InputObject)
-		local key = heldSkills[input.KeyCode]
+		local key = heldAbilities[input.KeyCode]
 
 		if key then
-			heldSkills[input.KeyCode] = nil
+			heldAbilities[input.KeyCode] = nil
 			CombatInterface.endPress(key, input.UserInputState == Enum.UserInputState.Cancel)
 		end
 
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.KeyCode == Enum.KeyCode.ButtonR2 then
-			attackHeld = false
+			holdAttack(false)
 		elseif input.KeyCode == Enum.KeyCode.F or input.KeyCode == Enum.KeyCode.ButtonL2 then
-			keyboardBlock = false
-			block(buttonBlock)
+			blockKeyHeld = false
+			block(touchBlockHeld)
 		end
 	end)
 
 	UserInputService.JumpRequest:Connect(requestUppercut)
 
 	local function cancelInput()
-		table.clear(heldSkills)
+		table.clear(heldAbilities)
 		CombatInterface.cancelPresses()
 		attackHeld = false
-		keyboardBlock = false
-		buttonBlock = false
+		blockKeyHeld = false
+		touchBlockHeld = false
 		pendingClickAt = 0
 		uppercutQueued = false
-		predictedLockUntil = 0
+		jumpLockedUntil = 0
 
 		if refreshJump then
 			refreshJump()
@@ -348,8 +361,8 @@ function combat.init()
 			nextAttackRequestAt = os.clock() + ATTACK_REPEAT_INTERVAL
 		end
 
-		if predictedLockUntil > 0 and now >= predictedLockUntil then
-			predictedLockUntil = 0
+		if jumpLockedUntil > 0 and now >= jumpLockedUntil then
+			jumpLockedUntil = 0
 
 			if refreshJump then
 				refreshJump()

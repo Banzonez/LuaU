@@ -1,110 +1,132 @@
 # Combat System
 
-A server-authoritative battlegrounds combat system by BanZonez (GitHub). Credit is required.
+A battlegrounds combat system for Roblox by BanZonez (GitHub). **Credit is required.**
 
-O Combat System é um projeto de combate para Roblox com combos, defesa, esquivas, habilidades e uma barra de ultimate. Também inclui um painel de treino para praticar contra bonecos com comportamentos diferentes.
+You can chain four punches, block, dash, use four abilities and build up your ultimate by dealing damage. Open **Training** to practice against a dummy that blocks, attacks or does both.
 
-O cliente recebe os controles e apresenta o HUD; o servidor gerencia estados, acertos, dano e cooldowns. Os controles e as instruções de integração estão detalhados abaixo.
+The client handles input and the HUD. The server checks whether you can use a move, figures out who you hit and applies damage and cooldowns.
 
 ## Controls
 
-| Action | Input |
-| --- | --- |
-| Basic combo | M1; hold to repeat |
-| Block | Hold F |
-| Dash | Q + WASD; direction follows the camera |
-| Uppercut | M1 then jump while grounded, only on the second combo hit |
-| Downcut | M1 while falling, only on the second combo hit |
-| Abilities | 1, 2, 3, 4 |
-| Ultimate | G, after filling the meter |
+| Action | Keyboard and mouse | Gamepad |
+| --- | --- | --- |
+| Punch | Left click | RT |
+| Block | Hold F | Hold LT |
+| Dash | Q + WASD | B + movement |
+| Abilities | 1, 2, 3, 4 | LB, RB, X, Y |
+| Ultimate | G with a full meter | D-pad Up |
 
-Abilities and ultimate activate on release. Hold duration changes only their local crack/rebound animation. M1, block, and dash retain immediate/held input. Keyboard uses 1–4 and G; gamepad uses LB/RB/X/Y and D-pad Up, with RT for M1, LT for block and B for dash. The on-screen buttons support touch input. The Training panel spawns blocking, attacking, or mixed dummies in both Studio and published servers. Each player may have three dummies, with twelve total per server; dummies expire after three minutes and are removed when their owner leaves.
+Hold the attack button to keep punching. Abilities and the ultimate activate when you release the button. Holding it longer changes how the button cracks and bounces back. It doesn't increase damage.
+
+The order of your inputs matters on the **second punch** of a combo.
+
+- **Uppercut** — Press attack, then jump while you're still on the ground. Your character stays grounded.
+- **Downcut** — Jump first, then attack on the way down.
+
+WASD follows the camera. The server uses the direction your character is facing to decide whether the dash hits. Only a forward dash deals damage.
+
+On touchscreens, the combat buttons sit near the jump button. In portrait mode, the ability bar moves above them.
 
 ## Setup
 
-Sync `default.project.json` with Rojo. The server and client loaders initialize their modules once.
+**Rojo syncs the scripts. You also need the objects from the Studio place.** Building this repository alone won't give you the HUD, dummy or animations.
 
-The authored HUD is `StarterGui.CombatInterface`, owned by the Studio place. Edit its objects in Explorer. The current Rojo mapping syncs the scripts. All slots, labels, bars, crack segments, chips, and scales exist in the model. `CombatInterface` creates no GUI objects: it binds input, displays server data, and animates the authored objects. Keep its names/hierarchy when editing.
+1. Open the place in Roblox Studio. Check the objects in the table below.
+2. Run `rojo serve default.project.json` from this folder. Connect the Rojo plugin to port `34874`.
+3. Press Play. Open **Training**, choose **Block** and walk up to the dummy to try a combo. Use **Clear** to remove your dummies.
 
-Each ability/ultimate button groups the glass lines under `Cracks` and the detached pieces under `Fragments`. Keep these groups collapsed when editing the button's text, size, color or outline.
+| Studio object | What it needs |
+| --- | --- |
+| `StarterGui.CombatInterface` | The original HUD, buttons, labels and bars. Keep the names and hierarchy when editing them. |
+| `ServerStorage.CombatNpc` | A rig with a living Humanoid and a HumanoidRootPart. The current dummy uses R15. |
+| `ReplicatedStorage.AnimationsIds` | Animation slots grouped by style, with optional R6 and R15 overrides. |
 
-The compact skill slots have no shortcut labels. Each press reveals 161 thin, distributed glass segments in a shuffled order, clipped to the button. Touch controls follow the native jump button; portrait layout raises the hotbar above them. Cooldowns are shown on the ability slots.
+The [server loader](src/server/Loader.server.luau) starts the combat modules. The [client loader](src/client/Loader.client.luau) starts the controls and HUD. Both run automatically.
 
-Studio's `ServerStorage.MuayThaiAnimationStudy` contains the free [Muay thai animations by InnardCrysis](https://create.roblox.com/store/asset/8297368716) for evaluation. Its sequences use R6 poses, while the current training rig uses R15, so these candidates are not assigned to gameplay slots. One candidate was played on a temporary R6 rig. The study exists only in Studio and requires saving/exporting separately; it is not included in the Rojo build or authored by this project.
+## Training
 
-Keep animations under `ReplicatedStorage.AnimationsIds.<StyleName>`. Missing style animations fall back to `MuayThai`. Attacks use `hitDelay` by default, independently of animation length. Set `useHitMarker = true` only for an asset authored with a `Hit` marker: its marker opens the window, and a missing marker cancels the hit before recovery ends. Marker mode fails closed; it never fires an earlier timing fallback. `waitForLanding` waits for nearby ground while descending, within the action lifetime.
+You can spawn up to three dummies per player and twelve per server, including in published games. Each dummy keeps the direction it faced when it spawned. Its attacks can only hit the player who spawned it.
 
-Downcut and Ability1–4 have editable Studio preview clips inside the Animation slots in ReplicatedStorage.AnimationsIds.MuayThai, with R6 overrides in its R6 folder. Publish each clip under the experience owner and set its slot's AnimationId for use outside Studio. Source models: [Axe kick](https://create.roblox.com/store/asset/4813509054), [R15 Punch](https://create.roblox.com/store/asset/2043684873), [Jumping knee strike](https://create.roblox.com/store/asset/451471588), [Fire spin kick](https://create.roblox.com/store/asset/2224821138), [Ground Slam](https://create.roblox.com/store/asset/93354440157608). The alternate-rig clips were adapted for this project.
+| Mode | Behavior |
+| --- | --- |
+| Block | Holds its guard while you're nearby. |
+| Attack | Punches in place and waits 0.7 seconds after each recovery. |
+| Mixed | Alternates between blocking and attacking when you're close enough. |
 
-DashFront, DashBack, DashLeft, DashRight and Ult still have no dedicated clips. When a published animation is missing, downcut, front dash and ability attacks use their configured M1 fallback.
+Block and Mixed dummies expire after three minutes. Attack dummies have no timer. Dummies disappear when they die, when you clear them or when you leave.
 
-For training dummies, provide a healthy humanoid rig named `CombatNpc` in ServerStorage. Dummies keep their spawn facing. Attack dummies swing in place, pausing 0.7 seconds after recovery. The R15 block and basic attack clips are adapted from the MuayThai R6 animations; publish the R15 slots for live use. NPC hits grant half the usual ultimate charge. BasicStyle requires 200 charge. It never clones scripts into active dummies.
+## Changing a move
 
-## Styles
+Start with [BasicStyle](src/server/Modules/Utils/CombatStyles/BasicStyle.luau). For example, to change how far **Knee Rush** carries you, edit `kneeRush.dashSpeed` or `kneeRush.dashDuration`. To change its damage, edit the Knee Rush entry in `moves`.
 
-Add a ModuleScript beside `BasicStyle` exposing `new(player, settings)`. Return `StyleName`, partial `Settings`, and `Abilities`. NPCs pass `nil` as the player.
+| Ability | Damage | Guard damage | Cooldown | Cooldown during ultimate |
+| --- | ---: | ---: | ---: | ---: |
+| Straight Strike | 11 | 2 | 4 s | 2 s |
+| Knee Rush | 13 | 4 | 6 s | 4 s |
+| Spinning Kick | 15 | 3 | 8 s | 5 s |
+| Aerial Slam | 17 | 6 | 7 s | 5 s |
 
-`CombatSetup` resolves partial settings into complete, independent tables. Use `Types.StyleSettingsOverrides` and `Types.AttackSettingsOverrides` for overrides. Each named attack controls its box, local offset, hit timing, recovery, damage, stun, target cap, knockback, guard break, and animation slot.
+Explicit `AbilityCooldowns` settings take priority over the cooldown in each move. A setting for a specific punch also takes priority over the combo defaults.
 
-The BasicStyle kit contains Straight Strike, Knee Rush, Spinning Kick, and Aerial Slam. Each ability stores its settings and may provide an `execute(character)` hook. The common service handles admission, timing, movement, and damage; the optional hook is available for style-specific server behavior.
+- **Guard** starts at 15. An ordinary punch deals 5 damage or costs 1 guard if blocked. A finisher deals 8 damage or costs 2 guard. The hit that breaks guard deals full damage and stuns the defender. Hits from behind bypass guard.
+- **Recovery** starts 2.5 seconds after the last blocked hit or loss of health. You recover 2 guard per second.
+- **Ultimate** requires 200 charge. You gain charge from the damage you actually deal. Dummies give half as much as players. While your ultimate is active, abilities 2–4 can break a full guard in one hit.
 
-Ultimate charge comes from damage actually dealt. Its duration, requirement, damage multiplier, and cooldowns are configurable. Frontal blocks stop ordinary damage; rear hits bypass block, and guard-breaking attacks stun the defender.
+### Adding a style
 
-For a player, obtain the object through `CombatSetup:GetPlayerObj(player)` and change styles through `object:SetStyle(player, styleName, overrides)`. Style changes are rejected during actions and active ultimates.
+Add a ModuleScript next to `BasicStyle` with a `new(player, settings)` function. Return `StyleName`, `Settings` and `Abilities`. For NPCs, `player` is `nil`.
 
-## Ownership and lifecycle
+[CombatSetup](src/server/Modules/Systems/CombatSetup.luau) fills in missing settings and gives each character its own copy. See [Types](src/shared/Types.luau) for `StyleSettingsOverrides` and `AttackSettingsOverrides`. Each move can change its hitbox, timing, damage, stun, knockback, target limit, guard break and animation.
 
-The client sends action requests and displays server-confirmed cooldowns. Damage, targets, blocking, cooldowns, variants, ultimate charge, NPC limits, and dash speed are decided on the server.
+[CombatService](src/server/Modules/Systems/CombatService.luau) handles cooldowns, movement and attacks. Add an optional `execute(character)` function to an ability if it needs extra server behavior.
 
-Guard starts at 15. Frontal blocks absorb the hit until guard reaches zero. The breaking hit deals full damage and stuns. After 2.5 seconds without a blocked hit or lost health, guard recovers at 2 points per second. Basic punches cost 1 guard and deal 5 health damage; combo finishers cost 2 and deal 8. The four abilities cost 2, 4, 3 and 6 guard respectively. During ultimate, abilities 2–4 break a full guard immediately. Rear hits bypass guard.
+Use `CombatSetup:GetPlayerObj(player)` to get the player's combat object, then call `object:SetStyle(player, styleName, overrides)`. You can only switch while idle and outside an ultimate.
 
-Attacks follow the current root transform during their active window, with at most six intermediate poses between sampled frames. Each humanoid is counted once per attack. Static obstructions block hits; other combatants do not act as walls. State revisions prevent deferred callbacks from cancelling replacement actions.
+## Hit detection and movement
 
-Character state changes cancel older attacks and movement constraints. Death, removal, and respawn clear character caches and connections. Jumping is disabled during combat states on both server and client, then restored.
+[CombatUtil](src/server/Modules/Utils/CombatUtil.luau) moves the hitbox with the attacker and checks up to six positions between frames. A swing can hit each humanoid once. Walls block hits. Other fighters don't.
 
-`CombatStateHandler.resetCharacter(character)` resets a living combatant, restores movement, invalidates prior actions, and starts a new registration. This is the integration point for an external round system. `acceptTeleport(character)` must be called by trusted server code immediately after an intentional teleport. `authorizeMovement(character, distance)` grants a short displacement allowance for externally applied motion. Combat moves call it themselves. Movement checks reject impossible displacement and reconcile to the previous position; they are not a complete flight or noclip detector. Tune tolerances with actual multiplayer latency before release.
+By default, `hitDelay` controls when the hitbox opens. With `useHitMarker = true`, the animation needs a marker named `Hit`. If the marker never arrives, the attack misses. For a landing attack, use `waitForLanding` instead. The character has to be descending near the ground before the move ends.
 
-Training dummies attack only their owner, validate ground and free spawn space, retain the three-per-owner/twelve-total caps, and expire after three minutes. Damage and charge remain server-owned; UI snapshots identify the character and action revision.
+[CombatStateHandler](src/server/Modules/Systems/CombatStateHandler.luau) locks jumping during combat actions and restores movement afterward. Each action gets an ID so a delayed callback from an interrupted move can't cancel the next one. Death, removal and respawn clear old connections and cached data.
 
-## Verification
+If another server script moves or resets a character, use these functions.
 
-`tests/Combat.spec.luau` runs against the actual server modules in a Studio server play session. It is excluded from the published Rojo tree. Execute it as a temporary server Script, replacing the final `return tests` with:
+| Function | When to call it |
+| --- | --- |
+| `resetCharacter(character)` | Reset a living fighter between rounds and cancel pending attacks. |
+| `acceptTeleport(character)` | Immediately after a server teleport. |
+| `authorizeMovement(character, distance)` | Before applying extra movement such as knockback. Combat moves already do this. |
+
+Movement checks can return a player to their last accepted position. They don't catch every case of flying or walking through walls. Test the tolerances with real multiplayer latency.
+
+## HUD and animations
+
+[CombatController](src/client/Modules/Systems/CombatController.luau) reads input. [CombatInterface](src/client/Modules/Systems/CombatInterface.luau) uses the existing GUI objects and displays the cooldowns the server sends. Each ability and ultimate button has 161 glass segments under `Cracks` and 12 pieces under `Fragments`. Keep both groups when editing the buttons.
+
+Missing style animations fall back to `MuayThai`. Downcut and the four abilities have preview clips in `ReplicatedStorage.AnimationsIds.MuayThai`, with R6 overrides in the `R6` folder. The R15 block and punch clips were adapted from the R6 animations. Publish the clips under the experience owner and set each slot's `AnimationId` before using them outside Studio.
+
+The four dashes and ultimate still need dedicated clips. Downcut, forward dash and abilities can use their configured punch animations as fallbacks.
+
+The source models were [Axe kick](https://create.roblox.com/store/asset/4813509054), [R15 Punch](https://create.roblox.com/store/asset/2043684873), [Jumping knee strike](https://create.roblox.com/store/asset/451471588), [Fire spin kick](https://create.roblox.com/store/asset/2224821138), [Ground Slam](https://create.roblox.com/store/asset/93354440157608). The alternate-rig clips were adapted for this project.
+
+Studio's `ServerStorage.MuayThaiAnimationStudy` contains the free [Muay thai animations by InnardCrysis](https://create.roblox.com/store/asset/8297368716) for evaluation. Its sequences use R6 poses, while the current training rig uses R15, so these candidates are not assigned to gameplay slots. One candidate was played on a temporary R6 rig. These clips are by InnardCrysis. Save or export the study separately if you need it. Rojo doesn't include it in the build.
+
+## Testing
+
+[Combat.spec.luau](tests/Combat.spec.luau) runs on the Studio server and stays outside the Rojo build. During a playtest, switch to the server and paste the file into the Command Bar. Replace the final `return tests` with this before running it.
 
 ```luau
 local result = tests.run()
 print(game:GetService("HttpService"):JSONEncode(result))
 ```
 
-Remove that temporary Script afterward. The suite creates and removes its own fixtures.
+Check that `failed` is empty. The suite creates and removes its own test rigs. It covers combos, blocking, cooldowns, hit detection, movement, all four abilities, interrupted attacks and character resets.
 
-Formatting uses StyLua 2.6.0. Strict analysis uses Luau LSP 1.70.1 with Roblox definitions and the generated sourcemap.
+Earlier Studio sessions with two simulated players covered blocking, guard breaks, respawns, late joins and disconnects. A pending attack was cancelled when its owner left before impact. Those checks are separate from the automated suite.
 
-Official references: [spatial queries](https://create.roblox.com/docs/reference/engine/classes/WorldRoot), [animation markers](https://create.roblox.com/docs/reference/engine/classes/AnimationTrack), [mover constraints](https://create.roblox.com/docs/physics/mover-constraints), [client/server validation](https://create.roblox.com/docs/scripting/security/client-server-boundary).
+Before publishing, check simultaneous knockouts, late joins, disconnects, respawns, network delays and any external round system. Try touch and gamepad controls on physical devices too.
 
-## Targeted style audit
+See the Roblox documentation on [spatial queries](https://create.roblox.com/docs/reference/engine/classes/WorldRoot), [animation markers](https://create.roblox.com/docs/reference/engine/classes/AnimationTrack), [mover constraints](https://create.roblox.com/docs/physics/mover-constraints) and [client/server validation](https://create.roblox.com/docs/scripting/security/client-server-boundary).
 
-The available history already mixes original and earlier assistant edits; author attribution is uncertain. Public names and module boundaries are preserved. No fake imperfections or narrative banners were added.
-
-| File | Checklist / status | Occurrences and action |
-| --- | --- | --- |
-| CombatInterface | #28 CONFIRMED | One shared template-style constructor removed, along with the other two layout constructors. All visual objects moved into the authored model. Connected edge-reaching cracks replace isolated strokes. |
-| CombatService | #8 CONFIRMED | One misleading helper, `cooldowns`, renamed `sendState`. Removed one obsolete Space request branch. Existing Service suffix retained (#10: existing convention). |
-| CombatStateHandler / Types | #23 CONFIRMED | Removed three unused state fields/variants: LastSpacePressed, UltCooldowns and AirFrame. Retained the state/settings contracts used across modules. |
-| BasicStyle | #8/#24 SUSPECTED style preference | Replaced one damage formula with the explicit 11/13/15/17 values. Kept the small attack-default factory and existing public setting names. |
-| CombatUtil | #18 reviewed; #8 CONFIRMED | Kept two pcalls around animation loading/preloading because asset operations can fail. Removed three occurrences of an unused markerReady field. Kept real cache/constraint cleanup and the disabled Studio-only hitbox visualizer. |
-| CombatSetup | #19/#23 reviewed | Kept remote-independent configuration validation and recursive combat-object typing: they protect partial settings and the SetStyle API. Legacy stun/cooldown inputs are resolved once rather than deleted. |
-| Loaders / NPC handler | #10/#17 reviewed | Preserved existing module names and direct server references; no server WaitForChild calls or new service layers. |
-
-The matching correctness issues were configuration precedence, the unused input branch, and the earlier timing/cancellation gaps. Naming preferences were not treated as security defects. Existing suffixes and public PascalCase fields are deliberately retained for compatibility.
-
-## Release checks
-
-The integration suite includes reset/re-registration, stale cancellation, malformed vectors, non-frontal dash spoofing, missing markers, occlusion, blocking, target caps and the four abilities. Run it against current sources; historical passes are not proof after edits.
-
-Focused Studio tests with two simulated clients verified HUD initialization, attack cooldowns, malformed requests, frontal blocking, guard break, rear hits, stun cancellation, respawn during an ability, late joining, and disconnect cleanup. Disconnect timing was measured separately: a hit before the player actually leaves is valid; a deliberately long pending hit was cancelled when its owner left. These tests do not replace physical-device or production-server testing.
-
-Before publishing, verify mutual kills, real-world network variation, external round integration, and physical touch/gamepad controls. A focused single-client latency test delivered the configured 11 damage with about 438 ms measured ping; this is one network sample, not broad resilience evidence. Dedicated animations are still needed for the explicit empty/fallback slots.
-
-The warning for asset 203785492 matches a documented Rojo plugin sound-preloading issue, fixed in its unreleased changelog ([Rojo PR #1351](https://github.com/rojo-rbx/rojo/pull/1351)). No reference to that ID was found in the project's scripts or inspected live content properties. Do not replace combat animations to address this tooling warning.
-
-The Rojo Lighting block remains unmanaged: the prior removal is not reversed with deprecated Lighting properties. No match manager, persistence, monetization or publishing is introduced.
+If Studio warns about asset `203785492`, check the [Rojo sound preloading issue](https://github.com/rojo-rbx/rojo/pull/1351) before changing any combat animations. The project scripts don't reference that ID.

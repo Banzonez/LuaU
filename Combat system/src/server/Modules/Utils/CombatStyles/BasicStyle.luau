@@ -6,7 +6,7 @@ local Types = require(ReplicatedStorage.Shared.Types)
 
 local basicStyle = {}
 
-local function attackSettings(animation: string): Types.AttackSettings
+local function getAttackSettings(animation: string): Types.AttackSettings
 	return {
 		hitboxSize = Vector3.new(4, 5, 5),
 		hitboxOffset = CFrame.new(0, 0, -3),
@@ -28,7 +28,7 @@ function basicStyle.getSettings(): Types.StyleSettings
 	local attacks: { [string]: Types.AttackSettings } = {}
 
 	for index = 1, 4 do
-		attacks["Click" .. index] = attackSettings("Click" .. index)
+		attacks["Click" .. index] = getAttackSettings("Click" .. index)
 	end
 
 	attacks.Click4.recovery = 0.8
@@ -37,14 +37,14 @@ function basicStyle.getSettings(): Types.StyleSettings
 	attacks.Click4.guardDamage = 2
 	attacks.Click4.knockback = Vector3.new(0, 12, -35)
 
-	attacks.Uppercut = attackSettings("Uppercut")
+	attacks.Uppercut = getAttackSettings("Uppercut")
 	attacks.Uppercut.recovery = 0.85
 	attacks.Uppercut.stunTime = 0.85
 	attacks.Uppercut.damage = 8
 	attacks.Uppercut.guardDamage = 2
 	attacks.Uppercut.knockback = Vector3.new(0, 55, -5)
 
-	attacks.Downcut = attackSettings("Downcut")
+	attacks.Downcut = getAttackSettings("Downcut")
 	attacks.Downcut.hitboxSize = Vector3.new(6, 8, 6)
 	attacks.Downcut.hitboxOffset = CFrame.new(0, -2, -2)
 	attacks.Downcut.recovery = 0.85
@@ -53,7 +53,7 @@ function basicStyle.getSettings(): Types.StyleSettings
 	attacks.Downcut.guardDamage = 2
 	attacks.Downcut.knockback = Vector3.new(0, -55, -8)
 
-	attacks.DashFront = attackSettings("DashFront")
+	attacks.DashFront = getAttackSettings("DashFront")
 	attacks.DashFront.damage = 4
 	attacks.DashFront.hitDelay = 0.12
 	attacks.DashFront.recovery = 0.5
@@ -93,21 +93,28 @@ end
 
 function basicStyle.new(player: Player?, settings: Types.StyleSettingsOverrides?)
 	local abilities: { [string]: Types.Ability } = {}
-	local names = { "Straight Strike", "Knee Rush", "Spinning Kick", "Aerial Slam" }
 
-	for index, name in ipairs(names) do
-		local attack = attackSettings("Ability" .. index)
-		attack.guardDamage = ({ 2, 4, 3, 6 })[index]
-		attack.damage = ({ 11, 13, 15, 17 })[index]
+	local moves = {
+		{ name = "Straight Strike", damage = 11, guardDamage = 2, cooldown = 4 },
+		{ name = "Knee Rush", damage = 13, guardDamage = 4, cooldown = 6 },
+		{ name = "Spinning Kick", damage = 15, guardDamage = 3, cooldown = 8 },
+		{ name = "Aerial Slam", damage = 17, guardDamage = 6, cooldown = 7 },
+	}
+
+	for index, move in ipairs(moves) do
+		local attack = getAttackSettings("Ability" .. index)
+		attack.guardDamage = move.guardDamage
+		attack.damage = move.damage
 		attack.recovery = 0.8
 		attack.stunTime = 0.7
 		attack.hitDelay = 0.25
+
 		abilities[tostring(index)] = {
 			settings = {
-				name = name,
+				name = move.name,
 				targetMode = "singleTarget",
 				duration = 0.8,
-				cooldown = ({ 4, 6, 8, 7 })[index],
+				cooldown = move.cooldown,
 				dashSpeed = 0,
 				dashDuration = 0,
 				launchSpeed = 0,
@@ -116,31 +123,38 @@ function basicStyle.new(player: Player?, settings: Types.StyleSettingsOverrides?
 		}
 	end
 
-	abilities["1"].settings.attack.hitboxSize = Vector3.new(4, 5, 8)
-	abilities["1"].settings.attack.hitboxOffset = CFrame.new(0, 0, -4)
-	abilities["2"].settings.ultGuardBreak = true
-	abilities["2"].settings.dashSpeed = 40
-	abilities["2"].settings.dashDuration = 0.3
-	abilities["2"].settings.attack.activeDuration = 0.25
-	abilities["2"].settings.attack.knockback = Vector3.new(0, 15, -25)
-	abilities["3"].settings.ultGuardBreak = true
-	abilities["3"].settings.targetMode = "area"
-	abilities["3"].settings.attack.hitboxSize = Vector3.new(10, 5, 10)
-	abilities["3"].settings.attack.hitboxOffset = CFrame.identity
-	abilities["3"].settings.attack.maxTargets = 4
-	abilities["3"].settings.attack.maxAngle = 180
-	abilities["4"].settings.targetMode = "area"
-	abilities["4"].settings.duration = 1
-	abilities["4"].settings.launchSpeed = 28
-	abilities["4"].settings.attack.hitDelay = 0.15
-	abilities["4"].settings.attack.waitForLanding = true
-	abilities["4"].settings.attack.recovery = 1
-	abilities["4"].settings.attack.hitboxSize = Vector3.new(10, 8, 10)
-	abilities["4"].settings.attack.hitboxOffset = CFrame.new(0, -2, 0)
-	abilities["4"].settings.attack.maxTargets = 4
-	abilities["4"].settings.attack.maxAngle = 180
-	abilities["4"].settings.ultGuardBreak = true
-	abilities["4"].settings.attack.knockback = Vector3.new(0, -25, -10)
+	local straightStrike = abilities["1"].settings
+	straightStrike.attack.hitboxSize = Vector3.new(4, 5, 8)
+	straightStrike.attack.hitboxOffset = CFrame.new(0, 0, -4)
+
+	local kneeRush = abilities["2"].settings
+	kneeRush.ultGuardBreak = true
+	kneeRush.dashSpeed = 40
+	kneeRush.dashDuration = 0.3
+	kneeRush.attack.activeDuration = 0.25
+	kneeRush.attack.knockback = Vector3.new(0, 15, -25)
+
+	local spinningKick = abilities["3"].settings
+	spinningKick.ultGuardBreak = true
+	spinningKick.targetMode = "area"
+	spinningKick.attack.hitboxSize = Vector3.new(10, 5, 10)
+	spinningKick.attack.hitboxOffset = CFrame.identity
+	spinningKick.attack.maxTargets = 4
+	spinningKick.attack.maxAngle = 180
+
+	local aerialSlam = abilities["4"].settings
+	aerialSlam.targetMode = "area"
+	aerialSlam.duration = 1
+	aerialSlam.launchSpeed = 28
+	aerialSlam.attack.hitDelay = 0.15
+	aerialSlam.attack.waitForLanding = true
+	aerialSlam.attack.recovery = 1
+	aerialSlam.attack.hitboxSize = Vector3.new(10, 8, 10)
+	aerialSlam.attack.hitboxOffset = CFrame.new(0, -2, 0)
+	aerialSlam.attack.maxTargets = 4
+	aerialSlam.attack.maxAngle = 180
+	aerialSlam.ultGuardBreak = true
+	aerialSlam.attack.knockback = Vector3.new(0, -25, -10)
 
 	return {
 		Player = player,

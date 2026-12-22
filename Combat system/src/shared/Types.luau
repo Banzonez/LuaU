@@ -8,14 +8,17 @@ export type PlayerCombatState = {
 	State: CombatState,
 	actionId: number,
 	ClickCombo: number,
+
 	NextClickTime: number,
 	ComboExpiresAt: number,
 	LastUppercut: number,
 	AbilitiesCooldowns: AbilityCooldowns,
 	nextDashTime: number,
+
 	guard: number,
 	guardRegenAt: number,
 	stateExpiresAt: number,
+
 	ultCharge: number,
 	ultExpiresAt: number,
 }
@@ -25,6 +28,7 @@ export type AttackSettings = {
 	waitForLanding: boolean?,
 	hitboxSize: Vector3,
 	hitboxOffset: CFrame,
+
 	activeDuration: number,
 	maxTargets: number,
 	damage: number,
@@ -43,6 +47,7 @@ export type AttackSettingsOverrides = {
 	waitForLanding: boolean?,
 	hitboxSize: Vector3?,
 	hitboxOffset: CFrame?,
+
 	activeDuration: number?,
 	maxTargets: number?,
 	damage: number?,
@@ -82,14 +87,17 @@ export type StyleSettings = {
 	ClickDamage: number,
 	ClickStunTime: number,
 	LastClickStunTime: number,
+
 	attackWalkSpeed: number,
 	blockWalkSpeed: number,
 	blockAngle: number,
 	guardBreakStun: number,
+
 	dashSpeed: number,
 	dashDuration: number,
 	dashCooldown: number,
 	variantCooldown: number,
+
 	ultDuration: number,
 	ultActivationTime: number,
 	ultRequired: number,
@@ -113,14 +121,17 @@ export type StyleSettingsOverrides = {
 	ClickDamage: number?,
 	ClickStunTime: number?,
 	LastClickStunTime: number?,
+
 	attackWalkSpeed: number?,
 	blockWalkSpeed: number?,
 	blockAngle: number?,
 	guardBreakStun: number?,
+
 	dashSpeed: number?,
 	dashDuration: number?,
 	dashCooldown: number?,
 	variantCooldown: number?,
+
 	ultDuration: number?,
 	ultActivationTime: number?,
 	ultRequired: number?,

@@ -29,7 +29,7 @@ type combatObject = {
 	) -> boolean,
 }
 
-local characterObjs: { [Model]: combatObject } = {}
+local combatObjects: { [Model]: combatObject } = {}
 local initialized = false
 local setup = {}
 
@@ -80,29 +80,25 @@ local function getSettings(settings: Types.StyleSettingsOverrides?): Types.Style
 
 	local attacks: { [string]: Types.AttackSettings } = {}
 
+	local lastClick = "Click" .. (settings.ClicksToFinishCombo or defaults.ClicksToFinishCombo)
+
 	for name, attack in pairs(defaults.Attacks) do
-		attacks[name] = table.clone(attack)
+		local move = table.clone(attack)
 
-		if string.match(name, "^Click%d+$") and settings.ClickDamage then
-			attacks[name].damage = settings.ClickDamage
+		if string.match(name, "^Click%d+$") then
+			move.damage = settings.ClickDamage or move.damage
+			move.stunTime = settings.ClickStunTime or move.stunTime
 		end
 
-		if string.match(name, "^Click%d+$") and settings.ClickStunTime then
-			attacks[name].stunTime = settings.ClickStunTime
+		if name == lastClick and settings.LastClickStunTime then
+			move.stunTime = settings.LastClickStunTime
 		end
 
-		if
-			name == "Click" .. tostring(settings.ClicksToFinishCombo or defaults.ClicksToFinishCombo)
-			and settings.LastClickStunTime
-		then
-			attacks[name].stunTime = settings.LastClickStunTime
-		end
-
-		if settings.MAX_ANGLE_DEGREES then
-			attacks[name].maxAngle = settings.MAX_ANGLE_DEGREES
-		end
+		move.maxAngle = settings.MAX_ANGLE_DEGREES or move.maxAngle
+		attacks[name] = move
 	end
 
+	-- A setting for a specific move takes priority over the combo defaults.
 	if settings.Attacks then
 		for name, attack in pairs(settings.Attacks) do
 			attacks[name] = mergeAttack(attacks[name] or defaults.Attacks.Click1, attack)
@@ -143,8 +139,8 @@ local function getSettings(settings: Types.StyleSettingsOverrides?): Types.Style
 	}
 end
 
-local function validNumber(value: number, minimum: number, maximum: number, field: string)
-	assert(value == value and value >= minimum and value <= maximum, "Invalid combat setting: " .. field)
+local function validateNumber(value: number, minimum: number, maximum: number, field: string)
+	assert(value >= minimum and value <= maximum, "Invalid combat setting: " .. field)
 end
 
 local function validateAttack(attack: Types.AttackSettings, name: string)
@@ -153,26 +149,26 @@ local function validateAttack(attack: Types.AttackSettings, name: string)
 		name .. " cannot use both waitForLanding and useHitMarker"
 	)
 
-	validNumber(attack.guardDamage or 1, 0, 10000, name .. ".guardDamage")
-	validNumber(attack.damage, 0, 10000, name .. ".damage")
-	validNumber(attack.maxTargets, 1, 100, name .. ".maxTargets")
+	validateNumber(attack.guardDamage or 1, 0, 10000, name .. ".guardDamage")
+	validateNumber(attack.damage, 0, 10000, name .. ".damage")
+	validateNumber(attack.maxTargets, 1, 100, name .. ".maxTargets")
 	assert(attack.maxTargets % 1 == 0, "maxTargets must be an integer")
-	validNumber(attack.hitDelay, 0, 10, name .. ".hitDelay")
-	validNumber(attack.activeDuration, 0.01, 10, name .. ".activeDuration")
-	validNumber(attack.recovery, attack.hitDelay + attack.activeDuration, 20, name .. ".recovery")
-	validNumber(attack.stunTime, 0, 20, name .. ".stunTime")
-	validNumber(attack.maxAngle, 0, 180, name .. ".maxAngle")
+	validateNumber(attack.hitDelay, 0, 10, name .. ".hitDelay")
+	validateNumber(attack.activeDuration, 0.01, 10, name .. ".activeDuration")
+	validateNumber(attack.recovery, attack.hitDelay + attack.activeDuration, 20, name .. ".recovery")
+	validateNumber(attack.stunTime, 0, 20, name .. ".stunTime")
+	validateNumber(attack.maxAngle, 0, 180, name .. ".maxAngle")
 
 	for _, component in ipairs({ attack.hitboxSize.X, attack.hitboxSize.Y, attack.hitboxSize.Z }) do
-		validNumber(component, 0.1, 100, name .. ".hitboxSize")
+		validateNumber(component, 0.1, 100, name .. ".hitboxSize")
 	end
 
 	for _, component in ipairs({ attack.knockback.X, attack.knockback.Y, attack.knockback.Z }) do
-		validNumber(component, -500, 500, name .. ".knockback")
+		validateNumber(component, -500, 500, name .. ".knockback")
 	end
 
 	for _, component in ipairs({ attack.hitboxOffset:GetComponents() }) do
-		validNumber(component, -100, 100, name .. ".hitboxOffset")
+		validateNumber(component, -100, 100, name .. ".hitboxOffset")
 	end
 end
 
@@ -196,11 +192,11 @@ local function createStyle(player: Player?, styleName: string, settings: Types.S
 	}
 	local style = styleFactory.new(player, settings)
 	local overrides = style.Settings or settings
-	local resolved = getSettings(overrides)
+	local styleSettings = getSettings(overrides)
 	local abilities: { [string]: Types.Ability } = style.Abilities or {}
 
-	validNumber(resolved.ClicksToFinishCombo, 1, 20, "ClicksToFinishCombo")
-	assert(resolved.ClicksToFinishCombo % 1 == 0, "Combo length must be an integer")
+	validateNumber(styleSettings.ClicksToFinishCombo, 1, 20, "ClicksToFinishCombo")
+	assert(styleSettings.ClicksToFinishCombo % 1 == 0, "Combo length must be an integer")
 
 	for _, field in ipairs({
 		"ClickCooldown",
@@ -210,57 +206,53 @@ local function createStyle(player: Player?, styleName: string, settings: Types.S
 		"blockWalkSpeed",
 		"guardBreakStun",
 		"dashSpeed",
-		"dashDuration",
 		"dashCooldown",
 		"variantCooldown",
-		"ultDuration",
-		"ultActivationTime",
 		"ultDamageMultiplier",
 		"ultCooldownMultiplier",
 	}) do
-		validNumber((resolved :: any)[field], 0, 500, field)
+		validateNumber((styleSettings :: any)[field], 0, 500, field)
 	end
 
-	validNumber(resolved.ultRequired, 1, 10000, "ultRequired")
-	validNumber(resolved.dashDuration, 0.01, 5, "dashDuration")
-	validNumber(resolved.ultDuration, 0.01, 500, "ultDuration")
-	validNumber(resolved.ultActivationTime, 0.01, 20, "ultActivationTime")
-	validNumber(resolved.blockAngle, 0, 180, "blockAngle")
-	validNumber(resolved.UltSettings.ClickCooldown, 0, 500, "UltSettings.ClickCooldown")
-	validNumber(resolved.UltSettings.ClickComboCooldown, 0, 500, "UltSettings.ClickComboCooldown")
+	validateNumber(styleSettings.ultRequired, 1, 10000, "ultRequired")
+	validateNumber(styleSettings.dashDuration, 0.01, 5, "dashDuration")
+	validateNumber(styleSettings.ultDuration, 0.01, 500, "ultDuration")
+	validateNumber(styleSettings.ultActivationTime, 0.01, 20, "ultActivationTime")
+	validateNumber(styleSettings.blockAngle, 0, 180, "blockAngle")
+	validateNumber(styleSettings.UltSettings.ClickCooldown, 0, 500, "UltSettings.ClickCooldown")
+	validateNumber(styleSettings.UltSettings.ClickComboCooldown, 0, 500, "UltSettings.ClickComboCooldown")
 
-	for name, attack in pairs(resolved.Attacks) do
+	for name, attack in pairs(styleSettings.Attacks) do
 		validateAttack(attack, name)
 	end
 
-	for index = 1, resolved.ClicksToFinishCombo do
-		assert(resolved.Attacks["Click" .. index], "Missing combo attack")
+	for index = 1, styleSettings.ClicksToFinishCombo do
+		assert(styleSettings.Attacks["Click" .. index], "Missing combo attack")
 	end
 
 	for key, ability in pairs(abilities) do
-		local configured = ability.settings
-		validateAttack(configured.attack, "Ability" .. key)
-		validNumber(configured.cooldown, 0, 500, "ability cooldown")
-		validNumber(configured.duration, configured.attack.recovery, 20, "ability duration")
-		validNumber(configured.dashSpeed, 0, 200, "ability dash speed")
-		validNumber(configured.dashDuration, 0, configured.duration, "ability dash duration")
-		validNumber(configured.launchSpeed, 0, 200, "ability launch speed")
-		resolved.AbilityCooldowns[key] = if overrides
-				and overrides.AbilityCooldowns
-				and overrides.AbilityCooldowns[key] ~= nil
-			then overrides.AbilityCooldowns[key]
-			else configured.cooldown
+		local abilitySettings = ability.settings
+
+		validateAttack(abilitySettings.attack, "Ability" .. key)
+		validateNumber(abilitySettings.cooldown, 0, 500, "ability cooldown")
+		validateNumber(abilitySettings.duration, abilitySettings.attack.recovery, 20, "ability duration")
+		validateNumber(abilitySettings.dashSpeed, 0, 200, "ability dash speed")
+		validateNumber(abilitySettings.dashDuration, 0, abilitySettings.duration, "ability dash duration")
+		validateNumber(abilitySettings.launchSpeed, 0, 200, "ability launch speed")
+
+		local cooldowns = overrides and overrides.AbilityCooldowns
+		styleSettings.AbilityCooldowns[key] = (cooldowns and cooldowns[key]) or abilitySettings.cooldown
 	end
 
-	for _, cooldown in pairs(resolved.AbilityCooldowns) do
-		validNumber(cooldown, 0, 500, "AbilityCooldowns")
+	for _, cooldown in pairs(styleSettings.AbilityCooldowns) do
+		validateNumber(cooldown, 0, 500, "AbilityCooldowns")
 	end
 
-	for _, cooldown in pairs(resolved.UltSettings.AbilityCooldowns) do
-		validNumber(cooldown, 0, 500, "UltSettings.AbilityCooldowns")
+	for _, cooldown in pairs(styleSettings.UltSettings.AbilityCooldowns) do
+		validateNumber(cooldown, 0, 500, "UltSettings.AbilityCooldowns")
 	end
 
-	return { Player = style.Player, StyleName = style.StyleName, Settings = resolved, Abilities = abilities }
+	return { Player = style.Player, StyleName = style.StyleName, Settings = styleSettings, Abilities = abilities }
 end
 
 function setup.SetStyle(
@@ -290,10 +282,8 @@ function setup.SetStyle(
 	self.State.ComboExpiresAt = 0
 	self.State.ultCharge = 0
 
-	if player.Character then
-		player.Character:SetAttribute("CombatStyle", style.StyleName)
-		player.Character:SetAttribute("UltCharge", 0)
-	end
+	self.character:SetAttribute("CombatStyle", style.StyleName)
+	self.character:SetAttribute("UltCharge", 0)
 
 	return true
 end
@@ -306,6 +296,7 @@ function setup.createCharacterObj(
 	local player = Players:GetPlayerFromCharacter(character)
 	local style = createStyle(player, styleName or "BasicStyle", settings)
 	assert(style, "Combat style module was not found.")
+
 	local combat: combatObject = {
 		character = character,
 		Style = style,
@@ -313,14 +304,15 @@ function setup.createCharacterObj(
 		State = StateHandler.getCharacterState(character),
 		SetStyle = setup.SetStyle,
 	}
-	characterObjs[character] = combat
+
+	combatObjects[character] = combat
 	character:SetAttribute("CombatStyle", style.StyleName)
 
 	return combat
 end
 
 function setup.getCharacterObj(character: Model): combatObject?
-	local object = characterObjs[character]
+	local object = combatObjects[character]
 
 	return if object and object.State == StateHandler.peekCharacterState(character) then object else nil
 end
@@ -342,17 +334,14 @@ function setup.init()
 	end
 
 	initialized = true
-	StateHandler.changed.Event:Connect(
-		function(character: Model, state: string, _actionId: number?, _removed: Types.PlayerCombatState?)
-			if
-				state == "Removed"
-				and characterObjs[character]
-				and characterObjs[character].State.actionId <= (_actionId or -1)
-			then
-				characterObjs[character] = nil
-			end
+
+	StateHandler.changed.Event:Connect(function(character: Model, state: string, actionId: number?)
+		local object = combatObjects[character]
+
+		if state == "Removed" and object and actionId and object.State.actionId <= actionId then
+			combatObjects[character] = nil
 		end
-	)
+	end)
 end
 
 return setup
