@@ -1,100 +1,115 @@
-local EncodingService = game:GetService("EncodingService")
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local rewardFunction = Instance.new("RemoteFunction")
-rewardFunction.Name = "RewardFunction"
-rewardFunction.Parent = ReplicatedStorage
-
 local dataService = require("./DataService")
-local rewardValues: { number: number } = require(ReplicatedStorage.Shared.Rewards)
+local rewardValues: { number } = require(ReplicatedStorage.Shared.Rewards)
 
 local oneDay = 24 * 60 * 60
-local oneWeek = oneDay * 7
+local oneWeek = oneDay * #rewardValues
+local lastRequest = {}
 
--- Calcula tudo que é preciso para realizar verificações e entregar as recompensas, além dos avisos visuais.
-local function calculateDate(player, rewardData)
-	local firstEntry = rewardData.firstEntry
-	local difference = DateTime.now().UnixTimestamp - firstEntry
+-- The week starts the first time the player joins; Claiming a reward does not reset the timer.
+local function calculateDate(rewardData)
+	local now = DateTime.now().UnixTimestamp
+	local difference = math.max(0, now - rewardData.firstEntry)
 	local weeks = math.floor(difference / oneWeek)
-	local timeInThisWeek = difference - weeks * oneWeek
-	local daysPassed = math.floor(timeInThisWeek / oneDay)
-	local lastDayTime = timeInThisWeek - daysPassed * oneDay
+	local weekStart = rewardData.firstEntry + weeks * oneWeek
 
 	return {
-		firstEntry = firstEntry,
-		difference = difference,
+		now = now,
 		weeks = weeks,
-		timeInThisWeek = timeInThisWeek,
-		daysPassed = daysPassed,
-		lastDayTime = lastDayTime,
+		weekStart = weekStart,
+		weekEndsAt = weekStart + oneWeek,
 	}
 end
 
--- Retorna ao client a situação de coleta para cada recompensa na semana.
-local function calculateTimeLeft(player)
-	local rewardData = dataService.getData(player, "Rewards")
-	local calculatedDate = calculateDate(player, rewardData)
-	local weeks = calculatedDate.weeks
-	local daysPassed = calculatedDate.daysPassed
-	local lastDayTime = calculatedDate.lastDayTime
+local function rewardReadyAt(date, index)
+	return date.weekStart + (index - 1) * oneDay
+end
 
-	local claimed = rewardData.claimed
-	if #claimed > 0 and weeks > 0 then
-		rewardData.claimed = {}
-		dataService.updateData(player, "Rewards", rewardData)
+-- Sends the client the claim status for each reward this week.
+local function calculateTimeLeft(player)
+	local rewardData = dataService.getData(player)
+
+	if not rewardData then
+		return false
 	end
 
+	local date = calculateDate(rewardData)
+	local claimed = if (rewardData.claimedWeek or 0) == date.weeks then rewardData.claimed else {}
 	local informations = {}
 
-	for i = 1, #rewardData.claimed do
-		local whichClaimed = rewardData.claimed[i]
-		informations[whichClaimed] = "COLLECTED"
+	for i = 1, #rewardValues do
+		informations[i] = if table.find(claimed, i) then "COLLECTED" else rewardReadyAt(date, i)
 	end
 
-	for i = 1, #rewardValues do
-		if informations[i] then
-			continue
+	return informations, date.weekEndsAt, date.now
+end
+
+local function claimReward(player, index, weekEndsAt)
+	if typeof(index) ~= "number" or not rewardValues[index] then
+		return false
+	end
+
+	return dataService.updateData(player, function(rewardData)
+		if rewardData.coins == nil then
+			return nil
 		end
 
-		local daysAhead = i - daysPassed
-		local readyToCollect = (daysAhead < 0 and "READY TO CLAIM") or nil
-		local timeLeft = lastDayTime + daysAhead * oneDay
-		informations[i] = readyToCollect or timeLeft
-	end
+		local calculatedDate = calculateDate(rewardData)
+		local timeToCollect = rewardReadyAt(calculatedDate, index)
 
-	return informations
-end
+		if weekEndsAt ~= calculatedDate.weekEndsAt or calculatedDate.now < timeToCollect then
+			return nil
+		end
 
-local function claimReward(player, index)
-	local rewardData = dataService.getData(player, "Rewards")
-	local calculatedDate = calculateDate(player, rewardData)
-	local timeInThisWeek = calculatedDate.timeInThisWeek
-	local timeToCollect = index * oneDay
+		local claimedWeek = rewardData.claimedWeek or 0
+		if claimedWeek > calculatedDate.weeks then
+			return nil
+		elseif claimedWeek < calculatedDate.weeks then
+			rewardData.claimed = {}
+			rewardData.claimedWeek = calculatedDate.weeks
+		end
 
-	local canCollect = timeInThisWeek >= timeToCollect
+		if table.find(rewardData.claimed, index) then
+			return nil
+		end
 
-	-- Player pode coletar.
-	if canCollect and not rewardData.claimed[index] then
-		local reward = rewardValues[index] or 0
-		local atualCoins = dataService.getData(player, "Coin") or 0
+		-- Saves the claim and the balance together so they can't be saved separately.
 		table.insert(rewardData.claimed, index)
+		rewardData.coins += rewardValues[index]
 
-		dataService.updateData(player, "Rewards", rewardData)
-		dataService.updateData(player, "Coin", atualCoins + reward)
-	end
-
-	return canCollect
+		return rewardData
+	end)
 end
 
--- Retorna valores ao client e realiza ações baseado no que ele precisa, decidido pelo parâmetro message.
-rewardFunction.OnServerInvoke = function(player, message, index)
+local rewardFunction = Instance.new("RemoteFunction")
+rewardFunction.Name = "RewardFunction"
+rewardFunction.OnServerInvoke = function(player, message, index, weekEndsAt)
+	if message ~= "TimeLeft" and message ~= "TryToClaim" then
+		return false
+	end
+
+	local requests = lastRequest[player] or {}
+	local now = time()
+
+	local lastTime = requests[message]
+	if lastTime and now - lastTime < 0.5 then
+		return false
+	end
+
+	requests[message] = now
+	lastRequest[player] = requests
+
 	if message == "TimeLeft" then
-		local informations = calculateTimeLeft(player)
-		return informations
-	elseif message == "TryToClaim" then
-		local collected = claimReward(player, index)
-		return collected
+		return calculateTimeLeft(player)
 	end
 
-	return false
+	return claimReward(player, index, weekEndsAt)
 end
+
+rewardFunction.Parent = ReplicatedStorage
+
+Players.PlayerRemoving:Connect(function(player)
+	lastRequest[player] = nil
+end)
